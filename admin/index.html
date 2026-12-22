@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话管理 · 星桥 StarBridge</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/admin.css">
+<script defer src="/admin.js"></script>
+</head>
+<body>
+<main id="gate">
+ <section class="panel">
+  <div class="brand"><img src="/mark.svg" alt=""> 星桥 <small>StarBridge</small></div>
+  <h1>会话管理后台</h1>
+  <p id="progress" role="status">正在打开管理后台…</p>
+  <p>请在服务器本机打开「管理星桥」，点击第 4 项「打开会话管理后台」即可进入。</p>
+ <footer>仅限服务器本机 · 会话只读 · 操作留痕</footer>
+ </section>
+</main>
+<main id="desk" hidden>
+ <header>
+  <div class="brand"><img src="/mark.svg" alt=""> 星桥 <small>会话管理</small></div>
+  <span class="pill">会话只读</span><span id="sync" role="status"></span>
+  <button id="requests" aria-haspopup="dialog" disabled>设备申请 <span id="pendingCount">0</span></button>
+  <button id="models" aria-haspopup="dialog" disabled>模型设置</button>
+  <button id="lock">退出后台</button>
+ </header>
+ <div class="columns">
+  <aside>
+   <div class="heading"><h2>账号</h2><span id="accountCount"></span></div>
+   <input id="filter" type="search" placeholder="查找账号或设备" aria-label="查找账号或设备">
+   <nav id="people" aria-label="账号列表"></nav>
+   <footer id="expires"></footer>
+  </aside>
+  <section class="middle">
+   <div class="heading"><h2>会话</h2><span id="sessionCount"></span></div>
+   <input id="query" type="search" maxlength="120" placeholder="搜索标题、对话或文件名" aria-label="搜索标题、对话或文件名">
+   <div class="tabs" id="filters"><button data-scope="all" aria-pressed="true">全部</button><button data-scope="active">进行中</button><button data-scope="files">有成品</button></div>
+   <nav id="threads" aria-label="会话列表"></nav>
+  </section>
+  <article>
+   <div id="overview"><h1>会话概览</h1><p id="summary"></p><div id="stats"></div><div id="devices"></div>
+    <p class="help">请选择会话查看对话和文件。进行中的会话会自动更新，查看和下载操作会留痕。</p>
+   </div>
+   <div id="detail" hidden>
+    <div class="info"><h2 id="title"></h2><p id="subtitle"></p>
+     <div class="tabs"><button id="chat" aria-pressed="true">对话</button><button id="files">生成的文件</button><button id="uploads">上传的附件</button></div>
+    </div>
+    <section id="feed" aria-label="会话详情"></section>
+    <button id="bottom" hidden>回到最新 ↓</button>
+   </div>
+  </article>
+ </div>
+</main>
+<div id="toast" role="alert" hidden></div>
+<dialog id="pairings" aria-labelledby="pairTitle">
+ <div class="settingsTitle"><h2 id="pairTitle">设备申请</h2><button id="closeRequests" aria-label="关闭设备申请">关闭</button></div>
+ <p>请核对设备名称、来源 IP 和申请时间。通过后将创建独立账号，可使用已开放的服务和共用登录，授权有效期 30 天。</p>
+ <p>如需关联已有账号，请在「管理星桥」第 1 项中操作。</p>
+ <section id="applicants"></section>
+ <p id="pairResult" role="status"></p>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+ <div class="settingsTitle"><h2 id="settingsTitle">客户端可用模型</h2><button id="dismiss" aria-label="关闭模型设置">关闭</button></div>
+ <p>更改立即对所有网页和 MCP 客户端生效。关闭后不再接受新请求，已接收的任务继续执行。历史会话和文件仍可查看、下载。</p>
+ <section id="switches"></section>
+ <section class="engine">
+  <label for="engine">Antigravity 生图引擎</label>
+  <select id="engine" disabled><option value="flow">Google Flow</option><option value="native">Antigravity 原生</option></select>
+  <label for="flowMode">Flow 调用方式</label>
+  <select id="flowMode" disabled><option value="chrome">Chrome 网页模式</option><option value="auto">原有模式（自动）</option></select>
+  <p id="modeInfo"></p>
+  <p id="engineInfo"></p>
+  <small id="usage"></small>
+ </section>
+ <p id="settingResult" role="status"></p>
+</dialog>
+<dialog id="preview"><div><strong id="filename"></strong><button id="close">关闭预览</button></div><img id="large" alt="图片预览"></dialog>
+</body></html>

@@ -1,0 +1,12 @@
+runtime/
+work/
+node_modules/
+workspaces/
+*.log
+*.key
+*.pem
+*.pfx
+local.json
+StarBridge.cer
+dist/
+outputs/

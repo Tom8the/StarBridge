@@ -1,0 +1,12 @@
+{
+  "name": "starbridge",
+  "private": true,
+  "type": "module",
+  "version": "0.14.0",
+  "engines": { "node": ">=22.14" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "node server.mjs",
+    "manage": "node manage.mjs"
+  }
+}

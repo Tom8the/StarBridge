@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>星桥 · StarBridge</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f8f9fc"><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<section id="connect">
+ <article class="pair-card">
+  <div class="scene">
+   <div class="brand"><img src="/mark.svg" alt="">星桥 <span>StarBridge</span></div>
+   <svg viewBox="0 0 480 530" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+     <radialGradient id="star"><stop stop-color="#fff"/><stop offset=".12" stop-color="#cbe8ff" stop-opacity=".6"/><stop offset="1" stop-color="#9a89ff" stop-opacity="0"/></radialGradient>
+     <linearGradient id="beam"><stop stop-color="#91c7ff"/><stop offset=".46" stop-color="#fff"/><stop offset="1" stop-color="#887df8"/></linearGradient>
+     <pattern id="stars" width="175" height="132" patternUnits="userSpaceOnUse"><g fill="#d2eeff"><circle cx="13" cy="87" r="1.4"/><circle cx="80" cy="43" r=".9"/><circle cx="98" cy="101" r="1.2"/><circle cx="55" cy="21" r=".9"/><circle cx="130" cy="55" r=".7"/></g></pattern>
+    </defs>
+    <path fill="url(#stars)" d="M0 0h480v530H0z"/>
+    <circle cx="271" cy="193" r="96" fill="url(#star)"/>
+    <path d="M271 149Q274 190 306 193Q274 195 271 237Q268 195 236 193Q268 190 271 149" fill="white"/>
+    <path d="M119 236Q120 250 132 252Q120 253 119 267Q118 253 106 252Q118 250 119 236M372 110Q374 120 383 121Q373 122 372 133Q371 122 361 121Q371 120 372 110" fill="#cff4ff"/>
+    <g fill="none" stroke="#b8cfff" opacity=".34"><ellipse cx="271" cy="193" rx="102" ry="102" stroke-dasharray="1 5"/><ellipse cx="264" cy="233" rx="159" ry="159" stroke-dasharray="3 8"/><path d="M-60 400L385 90M-25 330L600 205" stroke-dasharray="1 6"/></g>
+    <g id="arcs" fill="none" stroke="url(#beam)"></g>
+    <path d="M-35 492Q193 72 543 415" fill="none" stroke="url(#beam)" stroke-width="3"/>
+    <circle cx="211" cy="262" r="9" fill="#fff"/><circle cx="211" cy="262" r="30" fill="url(#star)"/>
+   </svg>
+   <span class="caption">STARBRIDGE　/　LAN</span>
+  </div>
+  <div class="pair-body">
+   <div class="status"><i></i> 局域网连接</div>
+   <form id="pairForm">
+    <h1>连接这台设备</h1>
+    <p>配对后可以使用服务器提供的 AI 助手。普通账号之间相互隔离，服务器会保存会话及文件，管理员可在本机查看。</p>
+    <label for="device">设备名称</label><input id="device" required maxlength="30" placeholder="例如，办公室电脑">
+    <button class="primary" id="pairBtn">申请配对 <b data-icon="arrow"></b></button>
+    <small>仅限个人可信设备 · 授权有效期 30 天</small>
+   </form>
+   <section id="pending" hidden><h1>等待管理员审批</h1><p>管理员可在服务器的「管理星桥」第 1 项或本机后台「设备申请」中查看申请。</p>
+    <output id="pairDevice"></output><p id="expires"></p><button id="again">取消申请</button>
+   </section>
+  </div>
+ </article>
+</section>
+<div id="desk" hidden>
+ <button id="shade" aria-label="收起侧栏"></button>
+ <aside>
+  <div class="brand"><img src="/mark.svg" alt="">星桥 <span>StarBridge</span></div>
+  <button id="fresh" class="primary"><b data-icon="plus"></b>新建会话</button>
+  <label class="search"><b data-icon="search"></b><input type="search" placeholder="搜索会话" aria-label="搜索会话" id="query"></label>
+  <h3>历史会话 <span id="taskCount" title="同一账号的网页和 MCP 共用任务名额"></span></h3><nav id="recent"></nav>
+  <p class="retention">会话及文件保存在服务器上，管理员可在本机查看。</p>
+  <footer><b data-icon="laptop"></b><div><strong id="machine"></strong><small id="version"></small></div><button id="logout" title="解除本机配对" aria-label="解除本机配对"><b data-icon="exit"></b></button></footer>
+ </aside>
+ <main>
+  <header><button id="menu" aria-label="会话菜单"><b data-icon="menu"></b></button>
+   <b data-icon="folder"></b><strong id="projectLabel"></strong><span class="split">/</span><span id="heading">新会话</span>
+   <div id="online" class="status"><i></i><span>已连接</span></div>
+  </header>
+  <section id="feed">
+    <div id="welcome"><div class="sky"><img src="/mark.svg" alt=""></div>
+     <h1 id="welcomeTitle">让星桥帮你做点什么？</h1><p id="welcomeText">上传图片、参考视频或文档，分析内容，制作短片和可下载的文件。</p>
+     <div id="ideas">
+       <button data-prompt="请列出我的工作区里的文件和子目录，简要说明它们的用途。"><b data-icon="layers"></b>查看文件</button>
+       <button id="makeArt"><b data-icon="picture"></b>生成图片</button>
+       <button id="makeVideo"><b data-icon="movie"></b>制作视频</button>
+       <button data-prompt="请根据下面的目标，先列出可执行的步骤和验证方法。目标是"><b data-icon="plan"></b>制定计划</button>
+     </div>
+    </div>
+    <article id="messages" hidden></article>
+  </section>
+  <div class="bottom">
+   <form id="composer">
+    <input type="file" id="files" multiple hidden aria-label="选择附件">
+    <div id="attachments" class="attachments" hidden></div>
+    <div id="imageHint" hidden>原生生图 · 添加图片即可用作参考</div>
+    <div id="flowSettings" hidden>
+     <label>模型<select id="flowModel"></select></label>
+     <label>比例<select id="flowAspect"></select></label>
+     <label>数量<select id="flowCount"></select></label>
+    </div>
+    <div id="imageLimit" role="status" hidden></div>
+    <div id="videoHint" hidden></div>
+    <div id="unavailable" role="status" hidden></div>
+    <div id="capacity" role="status" hidden></div>
+    <div id="transfer" hidden role="status"><progress max="100" value="0"></progress><span>正在上传…</span></div>
+    <textarea id="text" rows="2" maxlength="24000" placeholder="给 Codex 发送任务…" aria-label="任务内容"></textarea>
+    <div class="tools">
+     <button id="attach" type="button" title="上传 MP4、音乐、图片或文档，也可拖放文件" aria-label="上传文件或参考视频"><b data-icon="clip"></b></button>
+     <button id="generate" type="button" title="使用当前服务原生生图" aria-pressed="false"><b data-icon="picture"></b>生图</button>
+     <button id="videoMode" type="button" title="用本会话素材制作 MP4" aria-pressed="false"><b data-icon="movie"></b>视频</button>
+     <span class="model"><img src="/mark.svg" alt=""><select id="provider" aria-label="新会话服务" title="选择新会话服务，模型由服务器指定" hidden></select><span id="model" title="更换服务请新建会话">Codex</span></span>
+     <fieldset id="effort" aria-label="思考级别">
+      <legend>思考级别</legend>
+      <label><input type="radio" name="effort" value="medium" checked><span>中</span></label>
+      <label><input type="radio" name="effort" value="high"><span>高</span></label>
+      <label><input type="radio" name="effort" value="xhigh"><span>极高</span></label>
+     </fieldset>
+     <button id="submit" class="primary" aria-label="发送" title="发送"><b data-icon="up"></b></button>
+    </div>
+   </form>
+   <div id="shortcut">Enter 发送 · Shift + Enter 换行</div>
+  </div>
+ </main>
+</div>
+<dialog id="preview" aria-labelledby="previewName">
+ <div class="preview-bar">
+  <strong id="previewName"></strong>
+  <a id="previewDownload" class="download">下载原图</a>
+  <button id="previewClose" aria-label="关闭预览" title="关闭预览"><b data-icon="close"></b></button>
+ </div>
+ <img id="fullImage" alt="">
+</dialog>
+<dialog id="player" aria-labelledby="videoName">
+ <div class="preview-bar">
+   <strong id="videoName"></strong>
+   <a id="videoDownload" class="download">下载 MP4</a>
+   <button id="playerClose" aria-label="关闭视频预览" title="关闭预览"><b data-icon="close"></b></button>
+ </div>
+ <video id="fullVideo" controls playsinline preload="metadata"></video>
+ <p id="videoError" hidden>浏览器无法播放此视频，请检查连接或下载后使用本地播放器打开。</p>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+<script src="/app.js" type="module"></script></body></html>
