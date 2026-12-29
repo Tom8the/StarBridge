@@ -3,7 +3,7 @@ const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.classNa
 const button=(label,click,cls)=>{const b=node('button',cls,label);b.onclick=click;return b};
 const empty=text=>node('p','empty',text);
 const day=t=>new Date(t).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
-const state={starting:'正在连接',running:'进行中',stopping:'正在停止',done:'已完成',failed:'失败',stopped:'已停止'};
+const state={waiting:'排队中',starting:'正在连接',running:'进行中',stopping:'正在停止',done:'已完成',failed:'失败',stopped:'已停止'};
 const store='starbridge.admin';
 let key=sessionStorage.getItem(store),timer,epoch=0,until,tag='',owner='',selected='',scope='all',tab='chat';
 let accounts=[],sessions=[],current,opening=false;
@@ -186,7 +186,17 @@ function overview(){
  }));
  $('devices').replaceChildren();
  if(a){
-   $('devices').append(node('h2','','已关联设备'));
+   $('devices').append(node('p','', '累计提交 '+(a.runs||0)+' 轮 · 最近状态失败 '+(a.failed||0)+' 个会话 · 素材与成品 '+((a.bytes||0)/1048576).toFixed(1)+' MiB'));
+   const cap=node('select'),checks=[];
+   for(let i=1;i<=3;i++)cap.add(new Option('并发 '+i,i,false,i===a.limit.max));
+   $('devices').append(cap);
+   for(const id of ['codex','antigravity','muse']){
+     const box=node('input'),label=node('label');box.type='checkbox';box.checked=!a.limit.disabled.includes(id);
+     label.append(box,id);checks.push([id,box]);$('devices').append(label);
+   }
+   const apply=node('button','','保存账号权限');
+   apply.onclick=async()=>{try{await api('/limits',{owner:a.id,max:Number(cap.value),disabled:checks.filter(x=>!x[1].checked).map(x=>x[0])});apply.textContent='已保存'}catch{apply.textContent='保存失败'}};
+   $('devices').append(apply,node('h2','','已关联设备'));
    if(!a.devices.length)$('devices').append(empty('没有已授权设备'));
    for(const d of a.devices)$('devices').append(node('p','',d.name+' · '+(d.kind==='mcp'?'MCP':d.online?'网页在线':'网页离线')));
  }
@@ -275,7 +285,10 @@ async function refresh(){
    const data=await (await api('/index',{tag,q:$('query').value})).json();
    if(seq!==epoch)return;
    if(data.accounts){
-     tag=data.tag;accounts=data.accounts;sessions=data.sessions;
+     tag=data.tag;accounts=data.accounts;
+     $('stats').title=JSON.stringify(data.health);
+     if(!$('health')){const h=node('p');h.id='health';$('stats').after(h)}
+     $('health').textContent=Object.entries(data.health||{}).map(([k,v])=>k+(v?' ✓':' 不可用')).join(' · ');sessions=data.sessions;
      if(!pairingBusy&&($('requests').disabled||JSON.stringify(pairings)!==JSON.stringify(data.pairings)))renderRequests(data.pairings);
      $('usage').textContent='星桥今日已交付（服务器时间） · Flow '+data.imageUsage.flow+' 张 · 原生 '+data.imageUsage.native+' 张';
      if(!changing)renderModels(data.providers);

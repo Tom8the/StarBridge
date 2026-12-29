@@ -23,6 +23,7 @@ for(let i=0;i<26;i++){
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 let toastTimer;
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,3800)}
+let desktopPairing='';
 async function api(url,payload,files=[]){
  let options={};
  if(files.length){
@@ -47,10 +48,23 @@ async function api(url,payload,files=[]){
  const res=await fetch('/api/'+url,options);
  const r=await res.json();
  if(!res.ok)throw Error(r.error||'连接失败');
+ if(url==='status'){
+   const mode=res.headers.get('X-StarBridge-Desktop')||'';
+   const version=res.headers.get('X-StarBridge-Client-Version');
+   r.clientLabel=mode?(/^\d+\.\d+\.\d+$/.test(version)?'客户端 v'+version:'客户端 · 请重启更新'):
+     (r.release?'网页版 v'+r.release:'网页版');
+   for(const node of document.querySelectorAll('.client-version'))node.textContent=r.clientLabel;
+   if(mode!==desktopPairing){
+     desktopPairing=mode;
+     if(mode==='conflict')toast('本机 MCP 已绑定其他浏览器的配对，请先核对原授权。');
+     if(mode==='error')toast('网页可用，MCP 授权同步失败，请检查客户端窗口。');
+   }
+   $('pairNote').textContent=mode?'网页与本机 MCP 共用一次审批 · 授权有效期 30 天':'仅限个人可信设备 · 授权有效期 30 天';
+ }
  return r;
 }
-const labels={running:'正在处理',starting:'正在连接',stopping:'正在停止',failed:'运行异常',stopped:'已停止',done:'已完成'};
-const active=s=>['starting','running','stopping'].includes(s?.status);
+const labels={waiting:'等待执行',running:'正在处理',starting:'正在连接',stopping:'正在停止',failed:'运行异常',stopped:'已停止',done:'已完成'};
+const active=s=>['waiting','starting','running','stopping'].includes(s?.status);
 let info={},selected=location.hash.slice(1),current=null,events,refreshTimer,epoch=0,loading=false,failedRequest;
 const drafts=new Map();
 const effortNames={medium:'中',high:'高',xhigh:'极高'};
@@ -108,6 +122,7 @@ function paintProvider(){
  $('version').textContent=available?[available.name,available.version].filter(Boolean).join(' '):'服务不可用';
  $('welcomeTitle').textContent=available?'让 '+assistant()+' 帮你做点什么？':choose?'请选择可用模型':'暂无可用模型';
  const muse=isMuse();
+ paintSkills(!!available&&!muse&&!!info.skillScope);
  $('welcomeText').textContent=!available?'历史会话仍可查看，已保存的图片和文件仍可下载。':
    muse?'直接发送消息开始对话，或点「生图」描述画面。上传参考图，还能继续改图。':
    '上传图片、参考视频或文档，分析内容，制作短片和可下载的文件。';
@@ -117,7 +132,7 @@ function paintProvider(){
  for(const idea of $('ideas').children)idea.hidden=muse&&idea.id!=='makeArt';
  $('videoMode').hidden=$('makeVideo').hidden=!available||!hasVideoButton();
  $('files').accept=muse?'image/png,image/jpeg,image/webp,image/gif':'';
- $('attach').title=muse?'上传 PNG、JPEG、WebP 或 GIF 参考图':'上传 MP4、音乐、图片或文档，也可拖放文件';
+ $('attach').title=muse?'上传 PNG、JPEG、WebP 或 GIF 参考图。处理文档请新建 Codex 或 Neon 会话。':'上传 Word、Excel、PowerPoint、PDF、图片或音视频，也可拖放文件';
  $('attach').setAttribute('aria-label',muse?'上传参考图':'上传文件或参考视频');
  $('unavailable').hidden=!!available||active(current);
  $('unavailable').textContent=selected?'此模型已关闭或未接入。可查看历史、下载成品，重新开启后可继续对话。':
@@ -127,9 +142,10 @@ function paintProvider(){
 $('provider').onchange=()=>{
  if(loading||selected)return;
  if($('provider').value==='muse'){
+   if(skillDrafts.has(selected)){paintProvider();return toast('请先移除本轮技能，Muse 共享侧聊不支持私人技能。')}
    if(picked().some(p=>!isPicture(p.file))){paintProvider();return toast('请先移除非图片附件。')}
  }
- newProvider=$('provider').value;
+ newProvider=$('provider').value;saveDraft();
  if(!hasVideoButton())videos.delete(selected);
  render(false);$('text').focus();
 };
@@ -137,7 +153,7 @@ const pendingFiles=new Map(),generating=new Set(),videos=new Set();
 const isMovie=f=>/\.mp4$/i.test(f.name),isAudio=f=>/\.(mp3|m4a|wav)$/i.test(f.name);
 const isMedia=f=>isMovie(f)||isAudio(f);
 const picked=()=>pendingFiles.get(selected)||[];
-const fileSize=size=>size>=1048576?(size/1048576).toFixed(1)+' MiB':Math.max(1,Math.round(size/1024))+' KiB';
+const fileSize=size=>!size?'0 B':size>=1073741824?(size/1073741824).toFixed(2)+' GiB':size>=1048576?(size/1048576).toFixed(1)+' MiB':Math.max(1,Math.round(size/1024))+' KiB';
 function chip(name,size,src,video=false,detail=''){
  const n=el('div','chip'),label=el('div');
  if(src){const i=el('img');i.src=src;i.alt=name;n.append(i)}
@@ -155,11 +171,10 @@ function mode(){
    $('imageLimit').textContent=(unavailable?'Flow 未就绪，请联系管理员。':flow?'Flow 检测到异常活动，星桥暂停提交至本地时间 '+time+'。':
      'Gemini 生图额度已用完，预计本地时间 '+time+' 重置。')+(on?'可先编辑，恢复后手动发送。':'普通对话仍可使用。');
  }
- const full=info.sessions?.filter(active).length>=info.accountTaskLimit;
- $('submit').disabled=loading||!info.account||!!selected&&!current||current?.status==='stopping'||!busy&&(full||!enabled()||on&&limited);
+ $('submit').disabled=loading||!info.account||!!selected&&!current||current?.status==='stopping'||!busy&&(!enabled()||on&&limited);
  $('videoMode').setAttribute('aria-pressed',String(video));
  $('videoHint').hidden=!hasVideoButton()||!video&&!media;
- $('videoHint').textContent=video?'制作 MP4 · 可用本会话素材，参考视频每个最多 128 MiB、5 分钟':
+ $('videoHint').textContent=video?'制作 MP4 · 可用本会话素材，参考视频每个最多 1 GiB、5 分钟':
    '已添加音视频 · 直接发送可分析，点「视频」可制作 MP4';
  $('generate').setAttribute('aria-pressed',String(on));$('imageHint').hidden=!on;
  const refs=picked().filter(p=>p.url&&!isMedia(p.file)).length;
@@ -183,6 +198,14 @@ function paintFiles(){
      pendingFiles.set(selected,picked().filter(p=>p!==item));
      if(item.url)URL.revokeObjectURL(item.url);paintFiles();
    };
+   if(picked().indexOf(item)>0){
+     const left=el('button','','←');left.type='button';left.title='向前移动附件';
+     left.onclick=()=>{
+       const list=picked(),i=list.indexOf(item);
+       if(!loading&&i>0){[list[i-1],list[i]]=[list[i],list[i-1]];paintFiles()}
+     };
+     n.append(left);
+   }
    n.append(b);tray.append(n);
  }
  mode();
@@ -190,7 +213,7 @@ function paintFiles(){
 function addFiles(list){
  if(loading)return false;
  if(!enabled()){toast('请先选择可用模型。');return false}
- if(isMuse()&&[...list].some(f=>!isPicture(f))){toast('Muse.ai 仅支持 PNG、JPEG、WebP 或 GIF 图片。');return false}
+ if(isMuse()&&[...list].some(f=>!isPicture(f))){toast('Muse.ai 只接收图片。上传 Office 文档请新建 Codex 或 Neon 会话。');return false}
  const all=[...picked().map(p=>p.file),...list];
  const limits=info.uploadRules,total=files=>files.reduce((n,f)=>n+f.size,0);
  if(!limits){toast('请刷新后重新添加附件。');return false}
@@ -200,7 +223,7 @@ function addFiles(list){
    if(f.size>maxBytes){toast(f.name+' 单个文件上限为 '+fileSize(maxBytes)+'。');return false}
  }
  if(total(all)>limits.total||total(all.filter(f=>!isMedia(f)))>limits.ordinaryTotal){
-   toast('每次最多 192 MiB，其中图片和文档合计不超过 24 MiB。');return false;
+   toast('每次附件合计最多 1 GiB。');return false;
  }
  if(all.some(isMedia))generating.delete(selected);
  const added=[...list].map(file=>({file,key:crypto.randomUUID(),url:isMovie(file)||/^image\/(png|jpeg|gif|webp)$/.test(file.type)?URL.createObjectURL(file):null}));
@@ -227,6 +250,7 @@ $('desk').ondrop=e=>{e.preventDefault();$('composer').classList.remove('drag');a
 $('effort').onchange=()=>choices.set(selected,$('composer').elements.effort.value);
 function online(yes){$('online').classList.toggle('offline',!yes);$('online').lastElementChild.textContent=yes?'已连接':'重新连接中'}
 function showPair(s){
+ if($('skillDialog').open)$('skillDialog').close();
  $('desk').hidden=true;$('connect').hidden=false;
  $('pending').hidden=!s.pending;$('pairForm').hidden=!!s.pending;
  $('pairDevice').textContent=s.name||'';
@@ -240,14 +264,20 @@ $('again').onclick=async()=>{
  clearTimeout(refreshTimer);epoch++;
  try{await api('pair/cancel',{});showPair({})}catch{schedule()}
 };
-$('logout').onclick=async()=>{if(confirm('解除配对并停止本设备的任务？个人文件和会话会保留。')){await api('logout',{});location.replace('/');location.reload()}};
+$('logout').onclick=async()=>{
+ const scope=desktopPairing==='shared'?'网页和本机 MCP 的共用':'';
+ if(confirm('解除'+scope+'配对并停止本设备的任务？个人文件和会话会保留。')){
+   await api('logout',{});location.replace('/');location.reload();
+ }
+};
 function schedule(ms=90){clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,ms)}
 let refreshing=false,refreshPending=false;
 function watch(){
  if(events)return;
  events=new EventSource('/api/events');
  // Coalesce parallel streams without postponing refresh on every token.
- events.onmessage=()=>{
+ events.onmessage=e=>{
+   if(e.data==='workspace')api('workspace').then(x=>{space=x;sidebar()}).catch(()=>{});
    online(true);
    if(refreshPending)return;
    refreshPending=true;
@@ -269,23 +299,35 @@ async function refresh(){
     else if(ended){toast('申请未通过或已过期，请核实后重新申请。');schedule(1500)}
     return;
   }
-  if(info.paired&&info.account!==s.account){location.replace('/');location.reload();return}
+  if(info.paired&&(info.account!==s.account||info.skillScope!==s.skillScope)){location.replace('/');location.reload();return}
   $('desk').hidden=false;$('connect').hidden=true;online(true);
-  info=s;watch();
+  const previousBoot=info.boot;syncDesk(s);info=s;watch();
   $('machine').textContent=s.name;
   $('projectLabel').textContent='我的工作区';
   if(selected&&!s.sessions.some(i=>i.id===selected)){selected='';history.replaceState(null,'',location.pathname)}
-  const data=selected?await api('sessions/'+selected):null;
+  const before=current;
+  let data=null;
+  if(selected){
+    if(before?.id!==selected)data=await api('sessions/'+selected);
+    else if(before.updated===s.sessions.find(x=>x.id===selected)?.updated)data=before;
+    else{
+      data=await api('tail',{id:selected,start:before.messages.findLastIndex(m=>m.type==='user'),boot:previousBoot});
+      if(data.offset)data.messages=before.messages.slice(0,data.offset).concat(data.messages);
+    }
+  }
   if(n!==epoch)return;
   const changed=current?.id!==data?.id;
-  if(changed)cards.clear();
+  if(changed){cards.clear();visibleMessages=80}
   current=data;sidebar();render(changed);schedule(12000);
  }catch(e){if(n===epoch){online(false);schedule(3000);if(!info.paired)toast('暂时无法连接星桥，正在重试。')}}
  finally{if(n===epoch){refreshing=false;if(refreshPending)schedule()}}
 }
 function sidebar(){
  const nav=$('recent');nav.replaceChildren();
- for(const s of info.sessions){
+ for(const src of [...info.sessions].sort((a,b)=>Number(!!space.sessions[b.id]?.pin)-Number(!!space.sessions[a.id]?.pin))){
+  const meta=space.sessions[src.id]||{};
+  if(meta.archive&&!$('query').value&&!active(src))continue;
+  const s={...src,title:(meta.pin?'★ ':'')+(meta.title||src.title)};
   if(!s.title.toLowerCase().includes($('query').value.toLowerCase()))continue;
   const b=el('button',s.id===selected?'current':'');
   const stamp=new Date(s.updated).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
@@ -296,12 +338,15 @@ function sidebar(){
  if(!nav.children.length)nav.append(el('p','',info.sessions.length?'未找到相关会话':'还没有历史会话'));
 }
 function openSession(id){
+ if($('skillDialog').open)$('skillDialog').close();
+ if($('contextDialog').open)$('contextDialog').close();
  if($('preview').open)$('preview').close();
  if($('player').open)$('player').close();
  cards.clear();
- drafts.set(selected,$('text').value);selected=id;current=null;
+ saveDraft();selected=id;current=null;
+ paintSkills(false);
  paintFiles();
- $('desk').classList.remove('open');$('text').value=drafts.get(id)||'';resize();
+ $('desk').classList.remove('open');$('text').value=readDraft(id);resize();
  history.replaceState(null,'',location.pathname+(id?'#'+id:''));
  $('submit').disabled=true;refresh();
 }
@@ -309,14 +354,6 @@ $('fresh').onclick=()=>{openSession('');$('text').focus()};
 $('query').oninput=sidebar;
 $('menu').onclick=()=>$('desk').classList.add('open');
 $('shade').onclick=()=>$('desk').classList.remove('open');
-function format(n,text){
- for(const t of text.split(/(\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g)){
-  if(t.startsWith('\x60\x60\x60'))n.append(el('pre','',t.slice(3,-3).replace(/^[\w-]*\n/,'')));
-  else if(t.startsWith('\x60')&&t.endsWith('\x60'))n.append(el('code','',t.slice(1,-1)));
-  else if(t.startsWith('**')&&t.endsWith('**'))n.append(el('strong','',t.slice(2,-2)));
-  else n.append(t);
- }
-}
 const preview=$('preview');
 $('previewClose').onclick=()=>preview.close();
 preview.onclick=e=>{if(e.target===preview)preview.close()};
@@ -387,6 +424,19 @@ function imageCard(m){
      }catch{toast('无法读取参考图，请刷新后重试。')}
    };
    caption.append(ref);
+ }
+ if(m.nativeImage){
+   const reuse=el('button','png','复用提示词');
+   reuse.onclick=()=>{
+     const i=current.messages.findIndex(x=>x.image?.id===m.image.id);
+     const req=current.messages.slice(0,i).findLast(x=>x.type==='user');
+     if(!req||loading||active(current)||!enabled())return toast('请在空闲的原会话中使用');
+     if($('text').value||picked().length)return toast('请先处理现有草稿或附件');
+     if(req.flow&&usingFlow())flowDrafts.set(selected,req.flow);
+     $('text').value=req.text;resize();saveDraft();selectMode(generating);
+     toast('已填入原提示词，请核对当前引擎和参考图后发送');
+   };
+   caption.append(reuse);
  }
  caption.append(download);
  zoom.setAttribute('aria-label','放大查看 '+name);
@@ -490,17 +540,92 @@ function showMessage(m){
  if(m.type==='image')return el('div','notice run',m.status==='inProgress'?(m.progress?m.progress+'…':m.nativeImage?imageService(m)+(m.referenceCount?' 正在根据参考图生成图片…':' 正在生成图片…'):'正在读取图片…'):'已停止');
  return el('div','notice',m.text);
 }
+const contextDialog=$('contextDialog');
+$('contextClose').onclick=()=>contextDialog.close();
+contextDialog.onclose=()=>{
+ $('contextRows').replaceChildren();
+ $('contextFind').oninput=null;
+};
+$('contextButton').onclick=async()=>{
+ const s=current;
+ if(!s)return;
+ let data;
+ try{data=await api('sessions/'+s.id+'/context')}
+ catch(e){toast(e.message);return}
+ if(s.id!==current?.id||contextDialog.open)return;
+ const status=$('contextStatus'),u=s.context;
+ status.replaceChildren(el('strong','',s.messages.length+' 条记录 · '+data.assets.length+' 份素材'));
+ if(u?.native||s.provider==='muse')status.append(el('p','','Muse 使用原侧聊。可引用本会话位图，不会自动转发历史原文。'));
+ else if(u?.limit){
+   const meter=el('progress');meter.max=u.limit;meter.value=u.chars;meter.setAttribute('aria-label','最近原文字符用量');
+   status.append(meter,el('p','','最近一次组装包含 '+u.recent+' 条原文（'+u.chars.toLocaleString()+' / '+u.limit.toLocaleString()+' 字符），另选入 '+u.summaries+' 条早期摘录、'+u.included+' 份素材索引。'));
+ }else status.append(el('p','',u?.direct?'本次直接生图，未使用历史对话。':'续聊时自动整理本会话记录。'));
+ if(!data.persistent)status.append(el('p','err','索引暂不可写，已从原始记录重建。'));
+ const search=$('contextFind'),rows=$('contextRows');
+ const kinds={image:'图片',video:'视频',audio:'音频',document:'文档'};
+ const captions=new Map(data.assets.filter(a=>a.picture).map(a=>[a.id,'图'+a.picture]));
+ const entries=[...data.assets,...data.summary.slice().reverse()];
+ const paint=()=>{
+   const q=search.value.toLowerCase().trim();
+   rows.replaceChildren();
+   const matched=entries.filter(a=>!q||[a.name,a.description,a.abstract,a.request,a.brief,a.picture?'图'+a.picture:'',a.role?s.messages[a.n-1]?.text:''].some(t=>t?.toLowerCase().includes(q)));
+   if(!matched.length)rows.append(el('p','notice','暂无匹配记录'));
+   let pos=0;
+   function page(){
+     const end=Math.min(pos+40,matched.length);
+     for(;pos<end;pos++){
+       const a=matched[pos],m=s.messages[a.n-1],row=el('div','context-row'),body=el('div');
+       if(a.role){
+         const detail=el('details');
+         detail.append(el('summary','',a.n+' · '+({user:'你',assistant:'助手'}[a.role]||'文件')+' · '+a.summary),el('pre','',m.text));
+         row.append(detail);rows.append(row);continue;
+       }
+       if(a.picture){
+         const img=el('img'),id=m.attachments?.find(f=>f.id===a.id)?.image?.id||a.id;
+         img.loading='lazy';img.alt='图'+a.picture;img.src='/api/sessions/'+s.id+'/images/'+id;
+         row.append(img);
+       }
+       const label=a.picture?'图'+a.picture:kinds[a.kind];
+       body.append(el('strong','',label+' · '+a.name),el('small','','第 '+a.turn+' 轮 · '+(a.source==='upload'?'上传':'生成')+(a.media?.duration?' · '+Math.round(a.media.duration*10)/10+' 秒':'')));
+       if(a.references?.length)body.append(el('small','','参考自 '+a.references.map(id=>captions.get(id)).filter(Boolean).join('、')));
+       if(a.description||a.brief||a.abstract||a.request)body.append(el('p','',(a.description?'画面描述 · ':a.brief?'生成要求 · ':a.abstract?'文档摘录 · ':'当时要求 · ')+(a.description||a.brief||a.abstract||a.request)));
+       row.append(body);
+       if(a.bitmap||!isMuse()&&!a.picture){
+         const ref=el('button','','引用');
+         ref.onclick=()=>{
+           if(current?.id!==s.id)return;
+           const field=$('text'),mark=a.bitmap?'@图'+a.picture:'第'+a.turn+'轮的《'+a.name+'》';
+           if(field.value.length+mark.length+2>field.maxLength)return;
+           field.setRangeText(' '+mark+' ',field.selectionStart,field.selectionEnd,'end');
+           contextDialog.close();resize();field.focus();
+         };
+         row.append(ref);
+       }
+       rows.append(row);
+     }
+     if(pos<matched.length){
+       const more=el('button','','加载更多');more.onclick=()=>{more.remove();page()};rows.append(more);
+     }
+   }
+   page();rows.scrollTop=0;
+ };
+ search.value='';search.oninput=paint;paint();contextDialog.showModal();
+};
+let visibleMessages=80;
 function render(changed){
  const s=current,feed=$('feed'),n=$('messages');
  const follow=changed||feed.scrollHeight-feed.clientHeight-feed.scrollTop<90;
  $('welcome').hidden=!!s;n.hidden=!s;
+ $('contextButton').hidden=!s;
+ $('plan').hidden=!plans.has(selected);
+ $('plan').textContent='工作流 · 后续 '+(plans.get(selected)?.length||0)+' 步 ×';
  $('heading').textContent=s?s.title:'新会话';
- const busy=active(s),count=info.sessions.filter(active).length,limit=info.accountTaskLimit;
+ const busy=active(s),count=info.sessions.filter(x=>active(x)&&x.status!=='waiting').length,limit=info.accountTaskLimit;
  const full=count>=limit;
  paintProvider();
  $('taskCount').textContent=limit?'进行中 '+count+'/'+limit:'';
  $('capacity').hidden=busy||!full||!enabled();
- $('capacity').textContent=full?'本账号已有 '+limit+' 个任务在运行。可以先写草稿，等一个任务完成或停止后再发送。':'';
+ $('capacity').textContent=full?'本账号已有 '+limit+' 个任务在运行。新任务将自动排队。':'';
  $('text').disabled=!busy&&!enabled()&&!$('text').value;
  $('effort').disabled=busy||loading||isMuse();
  $('composer').elements.effort.value=(!busy&&choices.get(selected))||s?.effort||'medium';
@@ -510,7 +635,12 @@ function render(changed){
  if(s){
    const open=new Set([...n.querySelectorAll('details[open]')].map(x=>x.dataset.key));
    const nodes=[];
-   for(const m of s.messages){
+   if(s.messages.length>visibleMessages){
+     const more=el('button','','加载更早的消息');
+     more.onclick=()=>{const h=feed.scrollHeight;visibleMessages+=80;render(false);feed.scrollTop+=feed.scrollHeight-h};
+     nodes.push(more);
+   }
+   for(const m of s.messages.slice(-visibleMessages)){
      if(m.type==='image'?['inProgress','interrupted'].includes(m.status):m.type!=='export'||m.status!=='completed')nodes.push(showMessage(m));
      if(m.files?.length){
        const group=el('div','file-list');
@@ -539,7 +669,7 @@ function render(changed){
  }else n.replaceChildren();
 }
 const resize=()=>{$('text').rows=Math.min(7,Math.max(2,$('text').value.split('\n').length))};
-$('text').oninput=resize;
+$('text').oninput=()=>{resize();saveDraft()};
 document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>{$('text').value=b.dataset.prompt;$('text').focus();resize()});
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!active(current))$('composer').requestSubmit()}};
 $('composer').onsubmit=async e=>{
@@ -553,19 +683,53 @@ $('composer').onsubmit=async e=>{
     const text=$('text').value.trim()||(!video&&!generate&&files.length?
       files.some(p=>isMovie(p.file))?'请分析参考视频的构图、镜头切点与节奏，说明如何用新素材制作类似短片。':'请阅读并分析所附文件。':'');
     if(!text){if(video||generate)toast(video?'请描述希望制作的视频。':'请描述希望生成或修改的图片。');$('text').focus();return}
-    const args={id,text,account:info.account,provider:providerId(),generate};
+    if(info.health&&((video||files.some(p=>isMedia(p.file)))&&!info.health.视频||
+      files.some(p=>info.uploadRules.documentExtensions?.includes(p.file.name.split('.').pop().toLowerCase()))&&!info.health.文档读取)){
+      throw Error('所需容器未就绪，请查看任务中心，并联系管理员检查 Docker。');
+    }
+    const original=$('text').value;
+    saveDraft();
+    const args={id,text,queue:true,account:info.account,provider:providerId(),generate};
     if(generate&&usingFlow())args.flow=flowInput();
     if(!isMuse())Object.assign(args,{video,effort:$('composer').elements.effort.value});
-    const fingerprint=JSON.stringify([args,files.map(p=>p.key)]);
-    if(failedRequest?.fingerprint!==fingerprint)failedRequest={fingerprint,key:crypto.randomUUID().replaceAll('-','')};
+    const next=plans.get(id);
+    if(next)args.steps=next;
+    const choice=skillDrafts.get(id);
+    const fingerprint=JSON.stringify([args,files.map(p=>p.key),choice?.id]);
+    if(choice){
+      if(isMuse())throw Error('共享侧聊不支持私人技能');
+      args.skill=(await localSkills(info,localStorage)).invocation(choice.id);
+      if(selected!==id||skillDrafts.get(id)!==choice)throw Error('已切换会话或技能，请重新发送。');
+    }
+    const slot=deskKey('receipt'+id),stamp=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint)))).join('.');
+    const pending=cacheRead(slot);
+    if(pending){
+      const receipt=await api('receipt',{key:pending.key});
+      if(receipt.id){
+        cacheWrite(slot,null);
+        if(pending.stamp===stamp&&selected===id&&$('text').value===original){
+          $('text').value='';saveDraft();plans.delete(id);skillDrafts.delete(id);
+          for(const p of files)if(p.url)URL.revokeObjectURL(p.url);
+          pendingFiles.delete(id);generating.delete(id);videos.delete(id);flowDrafts.delete(id);
+        }
+        toast('已找到上次提交，未重复发送');if(selected===id)openSession(receipt.id);return;
+      }
+    }
+    failedRequest=pending?.stamp===stamp?pending:{stamp,key:crypto.randomUUID().replaceAll('-','')};
+    cacheWrite(slot,failedRequest);
     const result=await api('send',{...args,requestId:failedRequest.key},files.map(p=>p.file));
     for(const p of files)if(p.url)URL.revokeObjectURL(p.url);
     pendingFiles.delete(id);generating.delete(id);videos.delete(id);flowDrafts.delete(id);
-    failedRequest=null;drafts.delete(id);choices.delete(id);
-    if(!id)newProvider='codex';
-    if(selected===id){$('text').value='';resize();openSession(result.id)}
+    skillDrafts.delete(id);
+    failedRequest=null;cacheWrite(slot,null);plans.delete(id);choices.delete(id);
+    if((selected===id?$('text').value:readDraft(id))===original){
+      drafts.delete(id);cacheWrite(deskKey('draft'+id),null);
+      if(selected===id)$('text').value='';
+    }
+    if(!id&&!readDraft(''))newProvider='codex';
+    if(selected===id){resize();openSession(result.id)}
    }
  }catch(e){toast(e.message)}
  finally{loading=false;refresh()}
 };
-refresh();
+initSkills();

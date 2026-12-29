@@ -4,13 +4,14 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {root,runtime,uid} from './env.mjs';
 import {requireDirectory} from './spaces.mjs';
-import {tools} from './files.mjs';
+import {tools,contextTools} from './files.mjs';
+import {contextGuide} from './context.mjs';
 import {efforts} from './codex.mjs';
 import {ImageRenderer,configureRenderer,rendererInstructions} from './antigravity-image.mjs';
 
 const model='gemini-4-neon';
 const agent='starbridge';
-const available=tools.filter(t=>t.name.startsWith('workspace_')||
+const available=tools.filter(t=>contextTools.includes(t)||t.name.startsWith('workspace_')||
   ['read_attachment','create_files','create_video','inspect_video','native_image'].includes(t.name));
 const denied=['read_file','write_file','command','unsandboxed','mcp','read_url','execute_url'];
 const unavailable='Antigravity 未连接，请检查服务器上的 agy 登录、版本和网络。';
@@ -40,6 +41,7 @@ function instructions(tag,flow){
     '保存文本用 workspace_write 或 workspace_edit。测试只在断网副本中执行。Word、Excel、PPT、PDF、压缩包用 create_files。制作 MP4 用 create_video 并检查抽帧。成功后用户可直接下载，不要编造链接。仅分析时不渲染。视频没有语音听写。',
     '生成或修改图片必须请求星桥 native_image，返回后用户可直接预览和下载。请在 prompt 中写完整画面要求。上传的参考图片会自动带入，没有上传且要改上一张图时设 use_previous 为 true。仅分析时不要生图。不能用代码、SVG 或链接代替原生生图。',
     flow?'星桥本轮生图使用 Google Flow，已设定 '+flow.count+' 张。一次调用即可，以工具实际交付张数为准。':'每轮只生成一张。',
+    contextGuide,
     JSON.stringify(available)
   ].join('\n');
 }
@@ -103,7 +105,8 @@ export function parseAction(text,tag){
   try{action=JSON.parse(body.slice(tag.length))}catch{throw Error('Gemini Neon 返回的工具参数不完整，本次操作没有执行。')}
   const spec=available.find(t=>t.name===action?.tool)?.inputSchema,args=action?.arguments;
   if(!spec||Object.keys(action).length!==2||!args||typeof args!=='object'||Array.isArray(args)||
-    !spec.required.every(k=>Object.hasOwn(args,k)&&matches(args[k],spec.properties[k]))||
+    !spec.required.every(k=>Object.hasOwn(args,k)?matches(args[k],spec.properties[k]):
+      action.tool==='native_image'&&k==='reference_ids')||
     Object.keys(args).some(k=>!spec.required.includes(k)))throw Error(forbidden);
   return action;
 }

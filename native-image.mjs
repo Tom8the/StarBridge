@@ -46,7 +46,7 @@ export async function nativeImage(exe,job,prompt,refs){
       reject(Error('已阻止生图以外的工具请求'));return;
     }
     if(m.method==='item/completed'&&i?.type==='imageGeneration'&&!output){
-      if(i.failure||i.status!=='completed')return reject(Error('Codex 原生生图失败，请检查生图额度或调整提示词。'));
+      if(i.failure||i.status!=='completed')return reject(Error('Codex 原生生图工具返回失败，本轮已停止，未自动重试。'));
       // Accept inline bytes or a thread-scoped attachment. Never follow host savedPath.
       const media={dir:job.dir,native:threadId,client:c,get stopping(){return signal.aborted||finished}};
       output=captureGenerated(media,{...i,savedPath:null},p.turnId||turnId);

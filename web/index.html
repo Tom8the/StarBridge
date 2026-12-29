@@ -25,13 +25,13 @@
    <span class="caption">STARBRIDGE　/　LAN</span>
   </div>
   <div class="pair-body">
-   <div class="status"><i></i> 局域网连接</div>
+   <div class="status"><i></i> 局域网连接 <span class="client-version"></span></div>
    <form id="pairForm">
     <h1>连接这台设备</h1>
     <p>配对后可以使用服务器提供的 AI 助手。普通账号之间相互隔离，服务器会保存会话及文件，管理员可在本机查看。</p>
     <label for="device">设备名称</label><input id="device" required maxlength="30" placeholder="例如，办公室电脑">
     <button class="primary" id="pairBtn">申请配对 <b data-icon="arrow"></b></button>
-    <small>仅限个人可信设备 · 授权有效期 30 天</small>
+    <small id="pairNote">仅限个人可信设备 · 授权有效期 30 天</small>
    </form>
    <section id="pending" hidden><h1>等待管理员审批</h1><p>管理员可在服务器的「管理星桥」第 1 项或本机后台「设备申请」中查看申请。</p>
     <output id="pairDevice"></output><p id="expires"></p><button id="again">取消申请</button>
@@ -44,14 +44,17 @@
  <aside>
   <div class="brand"><img src="/mark.svg" alt="">星桥 <span>StarBridge</span></div>
   <button id="fresh" class="primary"><b data-icon="plus"></b>新建会话</button>
+  <div id="hubLinks"><button>任务</button><button>作品库</button><button>项目</button><button>助手</button><button>工作流</button><button>检索</button></div>
+  <dialog id="hub"><div class="hubTop"><strong id="hubTitle"></strong><button id="hubClose">关闭</button></div><div id="hubBody"></div></dialog>
   <label class="search"><b data-icon="search"></b><input type="search" placeholder="搜索会话" aria-label="搜索会话" id="query"></label>
   <h3>历史会话 <span id="taskCount" title="同一账号的网页和 MCP 共用任务名额"></span></h3><nav id="recent"></nav>
   <p class="retention">会话及文件保存在服务器上，管理员可在本机查看。</p>
-  <footer><b data-icon="laptop"></b><div><strong id="machine"></strong><small id="version"></small></div><button id="logout" title="解除本机配对" aria-label="解除本机配对"><b data-icon="exit"></b></button></footer>
+  <footer><b data-icon="laptop"></b><div><strong id="machine"></strong><small class="client-version"></small><small id="version"></small></div><button id="logout" title="解除本机配对" aria-label="解除本机配对"><b data-icon="exit"></b></button></footer>
  </aside>
  <main>
   <header><button id="menu" aria-label="会话菜单"><b data-icon="menu"></b></button>
    <b data-icon="folder"></b><strong id="projectLabel"></strong><span class="split">/</span><span id="heading">新会话</span>
+   <button id="contextButton" hidden title="查看本会话上下文与素材" aria-haspopup="dialog">上下文</button>
    <div id="online" class="status"><i></i><span>已连接</span></div>
   </header>
   <section id="feed">
@@ -70,6 +73,7 @@
    <form id="composer">
     <input type="file" id="files" multiple hidden aria-label="选择附件">
     <div id="attachments" class="attachments" hidden></div>
+    <button type="button" id="skillChoice" hidden title="移除本轮技能"></button>
     <div id="imageHint" hidden>原生生图 · 添加图片即可用作参考</div>
     <div id="flowSettings" hidden>
      <label>模型<select id="flowModel"></select></label>
@@ -79,13 +83,14 @@
     <div id="imageLimit" role="status" hidden></div>
     <div id="videoHint" hidden></div>
     <div id="unavailable" role="status" hidden></div>
-    <div id="capacity" role="status" hidden></div>
+    <button type="button" hidden id="plan"></button><div id="capacity" role="status" hidden></div>
     <div id="transfer" hidden role="status"><progress max="100" value="0"></progress><span>正在上传…</span></div>
     <textarea id="text" rows="2" maxlength="24000" placeholder="给 Codex 发送任务…" aria-label="任务内容"></textarea>
     <div class="tools">
      <button id="attach" type="button" title="上传 MP4、音乐、图片或文档，也可拖放文件" aria-label="上传文件或参考视频"><b data-icon="clip"></b></button>
      <button id="generate" type="button" title="使用当前服务原生生图" aria-pressed="false"><b data-icon="picture"></b>生图</button>
      <button id="videoMode" type="button" title="用本会话素材制作 MP4" aria-pressed="false"><b data-icon="movie"></b>视频</button>
+     <button id="skills" type="button" hidden aria-haspopup="dialog" aria-pressed="false" title="选择本机私人技能"><b data-icon="layers"></b>技能</button>
      <span class="model"><img src="/mark.svg" alt=""><select id="provider" aria-label="新会话服务" title="选择新会话服务，模型由服务器指定" hidden></select><span id="model" title="更换服务请新建会话">Codex</span></span>
      <fieldset id="effort" aria-label="思考级别">
       <legend>思考级别</legend>
@@ -100,6 +105,29 @@
   </div>
  </main>
 </div>
+<dialog id="skillDialog" aria-labelledby="skillTitle">
+ <div class="context-head"><strong id="skillTitle">我的技能</strong><button id="skillClose">关闭</button></div>
+ <p class="skillNote">仅保存在当前浏览器，限本次配对使用。选中发送时，技能内容会交给服务器和模型处理。回复和成品照常保存在账号中。</p>
+ <section id="skillLibrary">
+  <input type="file" id="skillFile" accept=".md,.markdown,.txt" hidden>
+  <button id="skillImport"><b data-icon="plus"></b>导入技能<span>SKILL.md 或 TXT · 最大 48 KiB</span></button>
+  <label class="search" id="skillSearch"><b data-icon="search"></b><input type="search" id="skillQuery" placeholder="搜索本机技能" aria-label="搜索本机技能"></label>
+  <div id="skillRows"></div>
+ </section>
+ <section id="skillReview" hidden>
+  <label for="skillName">技能名称</label><input id="skillName" maxlength="80" autocomplete="off">
+  <p class="skillNote">请确认来源可信且不含密钥。只导入文字指令，不会安装依赖或运行附带脚本。</p>
+  <pre id="skillContent"></pre>
+  <div class="skillActions"><button id="skillBack">返回</button><button id="skillSave" class="primary">保存到本机</button></div>
+ </section>
+ <p id="skillError" role="alert" hidden></p>
+</dialog>
+<dialog id="contextDialog" aria-labelledby="contextTitle">
+ <div class="context-head"><strong id="contextTitle">本会话上下文</strong><button id="contextClose" aria-label="关闭上下文">关闭</button></div>
+ <section id="contextStatus"></section>
+ <label class="search"><b data-icon="search"></b><input id="contextFind" type="search" placeholder="搜索原文、文件名或画面描述" aria-label="搜索本会话"></label>
+ <div id="contextRows"></div>
+</dialog>
 <dialog id="preview" aria-labelledby="previewName">
  <div class="preview-bar">
   <strong id="previewName"></strong>

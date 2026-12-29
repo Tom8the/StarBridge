@@ -203,3 +203,24 @@ test('在线独立后台拒绝客户端身份',{skip:process.env.STARBRIDGE_LIVE
  assert.equal((await fetch(adminUrl+'providers',{method:'POST',headers:{Origin:adminUrl.slice(0,-1),'Content-Type':'application/json'},body:'{}'})).status,401);
  assert.equal((await fetch(adminUrl+'index',{method:'POST',headers:{Origin:adminUrl.slice(0,-1),'Content-Type':'application/json'},body:'{}'})).status,401);
 });
+
+import {snapshot,verify} from '../scripts/backup.mjs';
+test('管理员独立授权、账号限额和模型隔离',async t=>{
+ const {api,login,a,b,bridge}=await start(t);
+ const rule={owner:a.owner,max:1,disabled:['codex']};
+ assert.equal((await api('/limits',null,rule)).status,401);
+ const admin=await login();
+ assert.equal((await api('/limits',admin,rule)).status,200);
+ assert.equal(bridge.clientProviders(a.owner).length,0);
+ assert.ok(bridge.clientProviders(b.owner).some(p=>p.id==='codex'));
+ assert.notEqual((await api('/limits',admin,{...rule,max:5})).status,200);
+});
+test('离线快照校验并检测文件损坏',()=>{
+ fs.mkdirSync(path.join(root,'work','tests'),{recursive:true});
+ const dir=fs.mkdtempSync(path.join(root,'work','tests','backup-'));
+ for(const n of ['runtime','workspaces'])fs.mkdirSync(path.join(dir,n));
+ for(const n of ['StarBridge.cer','local.json','runtime/index','workspaces/file'])fs.writeFileSync(path.join(dir,n),'test');
+ const copy=snapshot(dir);verify(copy);
+ fs.writeFileSync(path.join(copy,'workspaces/file'),'invalid');
+ assert.throws(()=>verify(copy));
+});

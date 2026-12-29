@@ -4,8 +4,9 @@ import {digest,validId} from './env.mjs';
 import {requireDirectory} from './spaces.mjs';
 import {fileArchive,readWorkspaceFile} from './files.mjs';
 import {capture,readSnapshot} from './images.mjs';
-import {uploadedBytes} from './uploads.mjs';
-import {exportDocuments,videoWorker} from './runner.mjs';
+import {uploadedBytes,uploadSource} from './uploads.mjs';
+import {isUtf8} from 'node:buffer';
+import {extractDocument,exportDocuments,videoWorker} from './runner.mjs';
 import {allowed,analyze} from './video.mjs';
 
 const max=16*1024*1024;
@@ -46,6 +47,21 @@ export function readArtifact(root,file){
   const bytes=fs.readFileSync(full),meta=describe(file.name,bytes,file.media);
   check(meta.id===file.id&&meta.mime===file.mime);
   return bytes;
+}
+export async function readOutput(job,{id,offset}){
+  const file=job.s.messages.flatMap(m=>m.files??[]).find(f=>f.id===id);
+  check(file&&!file.media&&Number.isSafeInteger(offset)&&offset>=0,'本会话没有此文档或偏移量无效');
+  const kind=path.extname(file.name).slice(1).toLowerCase();
+  const bytes=readArtifact(job.dir,file);
+  let text;
+  if(['pdf','xlsx','pptx','docx'].includes(kind)){
+    if(job.outputText?.id!==id)job.outputText={id,text:await extractDocument(kind,bytes,job.cancel.signal)};
+    text=job.outputText.text;
+  }else{
+    check(!bytes.includes(0)&&isUtf8(bytes),'仅可读取 UTF-8 文本、PDF、DOCX、XLSX 和 PPTX');
+    text=bytes.toString('utf8');
+  }
+  return {name:file.name,length:text.length,content:text.slice(offset,offset+32000),extractionLimitReached:text.length>=500000&&['pdf','xlsx','pptx','docx'].includes(kind)};
 }
 function store(root,items){
   const dir=archive(root,true);
@@ -91,7 +107,8 @@ function inputsFor(job,ids,video){
       if(saved){name=saved.name;media=saved.media;bytes=readArtifact(job.dir,saved);break}
       if(attachment){
         name=attachment.name;media=attachment.media;
-        bytes=attachment.image?readSnapshot(job.dir,attachment.image):uploadedBytes(job.dir,attachment);
+        check(attachment.image||total+attachment.size<=mb*1024*1024,'输入合计不能超过 '+mb+' MiB');
+        bytes=attachment.image?readSnapshot(job.dir,attachment.image):video?uploadSource(job.dir,attachment):uploadedBytes(job.dir,attachment);
         break;
       }
       if(message.image?.id===id){name=message.image.name;bytes=readSnapshot(job.dir,message.image);break}

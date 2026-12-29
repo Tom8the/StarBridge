@@ -1,4 +1,4 @@
-import {isMedia,mp4Header,uploadedBytes} from './uploads.mjs';
+import {isMedia,mp4Header,uploadSource} from './uploads.mjs';
 import {videoWorker} from './runner.mjs';
 import {capture} from './images.mjs';
 
@@ -10,7 +10,7 @@ export function allowed(job,authorized){
 // to report the duration, codec or even whether a playable file exists.
 export async function analyze(name,bytes,signal,mode='probe',times=[]){
   const video=/\.mp4$/i.test(name);
-  if(video&&!mp4Header(bytes))throw Error('请输出有效 MP4 文件。');
+  if(video&&Buffer.isBuffer(bytes)&&!mp4Header(bytes))throw Error('请输出有效 MP4 文件。');
   const result=await videoWorker({mode,times},[['asset.'+name.split('.').pop().toLowerCase(),bytes]],signal);
   const {media,sheet}=result;
   if(!Number.isFinite(media?.duration)||media.duration<=0||
@@ -24,7 +24,7 @@ export async function prepareMedia(job,authorized){
   const parts=[];
   for(const file of job.attachments.filter(isMedia)){
     allowed(job,authorized);
-    const {media,sheet,times,poster}=await analyze(file.name,uploadedBytes(job.dir,file),job.cancel.signal);
+    const {media,sheet,times,poster}=await analyze(file.name,uploadSource(job.dir,file),job.cancel.signal);
     allowed(job,authorized);
     file.media=media;
     if(poster)file.poster=capture(job.dir,Buffer.from(poster,'base64'),file.name);

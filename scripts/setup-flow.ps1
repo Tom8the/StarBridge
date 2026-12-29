@@ -6,7 +6,7 @@ if (!(Test-Path -LiteralPath $python)) {
     uv venv --python 3.14 $venv
     if ($LASTEXITCODE) {throw 'Could not create the private environment'}
 }
-uv pip install --link-mode copy --python $python 'gflow-cli==0.118.0' 'pillow==13.0.0'
+uv pip install --link-mode copy --python $python 'gflow-cli==0.123.0' 'pillow==13.0.0'
 if ($LASTEXITCODE) {throw 'gflow installation failed'}
 $mode = if (Test-Path -LiteralPath (Join-Path $root 'runtime\flow-profile.sha256')) {'--check'} else {'--bind'}
 $work = Join-Path $root 'work\flow-setup'

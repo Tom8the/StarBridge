@@ -4,10 +4,12 @@ import {setImmediate as tick} from 'node:timers/promises';
 import path from 'node:path';
 import fs from 'node:fs';
 import {crc32} from 'node:zlib';
-import {Bridge} from '../bridge.mjs';
+import {Bridge,skillBinding} from '../bridge.mjs';
+import {localSkills,parseSkill} from '../client/skills.mjs';
 import {access} from '../access.mjs';
 import {root,uid,digest,mask,save,read} from '../env.mjs';
-import {assertIsolated} from '../codex.mjs';
+import {assertIsolated,codexImageLimit} from '../codex.mjs';
+import {capture} from '../images.mjs';
 import {perform} from '../files.mjs';
 import {unpack,storeFiles,readAttachment,uploadRules} from '../uploads.mjs';
 import {checkRenderer} from '../native-image.mjs';
@@ -46,6 +48,72 @@ function setup(t,Client=Mock){
   t.after(()=>{for(const j of bridge.active.values())j.client.close()});
   return {dir,lab,bridge,auth,pair,a,b,make,events,req};
 }
+test('技能库只保存在客户端，同账号不同配对看不到、不能复用或重放技能',async t=>{
+ const {a,b,pair,bridge,req,dir}=setup(t),other=pair('mcp',a.account);
+ const storage=new Map();
+ const adapter={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ const open=device=>localSkills(skillBinding(device),adapter);
+ const item=parseSkill(Buffer.from('---\r\nname: "标点"\r\ndescription: 示例\r\n---\r\n只用感叹号结束。'),'SKILL.md');
+ assert.equal(item.name,'标点');assert.equal(item.description,'示例');
+ await (await open(a)).put(item);
+ assert(!JSON.stringify([...storage]).includes('标点'));
+ const mine=await open(a),id=mine.find('标点').id,skill=mine.invocation(id);
+ for(const d of [b,other]){
+   const vault=await open(d);
+   assert.equal(vault.entries.length,0);assert.throws(()=>vault.invocation(id));
+   assert.throws(()=>bridge.submit({...req,skill},d),/配对不符/);
+ }
+ assert.throws(()=>bridge.submit({...req,skill,provider:'muse'},a),/共享侧聊/);
+ for(const content of [null,{},'','x'.repeat(49153),'a\0b','password=example']){
+   assert.throws(()=>bridge.submit({...req,skill:{...skill,content}},a),/技能/);
+ }
+ assert.throws(()=>bridge.submit({...req,skill:{...skill,path:'not-allowed'}},a),/技能/);
+ const sid=bridge.submit({...req,skill},a);await tick();
+ const client=bridge.active.get(sid).client;
+ assert.ok(client.params.input.some(i=>i.text?.includes('只用感叹号结束')));
+ assert.equal(client.params.input.at(-1).text,req.text);
+ client.emit('turn/completed',{turn:{status:'completed'}});
+ for(const data of [bridge.view(sid,other.account),bridge.contextView(sid,a.account),read(path.join(dir,'sessions',sid+'.json'))]){
+   for(const secret of ['标点','只用感叹号结束',skill.scope,skillBinding(a).skillKey])assert(!JSON.stringify(data).includes(secret));
+ }
+ bridge.submit({...req,id:sid,requestId:uid()},other);await tick();
+ assert.ok(!JSON.stringify(bridge.active.get(sid).client.params).includes('只用感叹号结束'));
+ await assert.rejects(mine.put(item),/同名/);
+ await mine.put({...item,content:'新版'},true);
+ const updated=await open(a);
+ assert.throws(()=>updated.invocation(id),/更新/);
+ assert.equal(updated.find(item.name).content,'新版');
+ await updated.remove(item.name);assert.equal(storage.size,0);
+});
+test('客户端拒绝脚本、无正文、非 UTF-8、超长技能及错配密文',async()=>{
+ for(const bytes of [Buffer.alloc(0),Buffer.alloc(49153,65),Buffer.from([255]),Buffer.from('---\nname: demo\n---'),Buffer.from('abc\0')])
+   assert.throws(()=>parseSkill(bytes,'SKILL.md'));
+ assert.throws(()=>parseSkill(Buffer.from('anything'),'script.ps1'));
+ const data=new Map(),adapter={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const a=skillBinding({account:uid(),id:uid()}),b=skillBinding({account:uid(),id:uid()});
+ await (await localSkills(a,adapter)).put(parseSkill(Buffer.from('# 纲要\n先说结论'),'test.txt'));
+ await assert.rejects(localSkills({...b,skillScope:a.skillScope},adapter),/无法读取/);
+});
+test('Neon 携带技能的生图请求先处理指令，不直接跳过技能',async t=>{
+ const {a,bridge,req}=setup(t);
+ const seen=[];
+ class Neon{
+   constructor(file,direct){seen.push(direct)}
+   async open(){return 'gemini-4-neon-medium'}
+   async run(input,{call}){
+     seen.push(input.some(i=>i.text?.includes('本轮专属示例')));
+     await call({tool:'native_image',arguments:{prompt:'蓝天'}});
+   }
+   async generate(){return Buffer.from('GIF89aFixture')}
+   close(){}
+ }
+ bridge.antigravity={Client:Neon};
+ const skill={scope:skillBinding(a).skillScope,content:'本轮专属示例'};
+ const id=bridge.submit({...req,generate:true,provider:'antigravity',skill},a);await tick();
+ assert.deepEqual(seen,[false,true]);
+ const view=bridge.view(id,a.account);
+ assert.equal(view.status,'done');assert(!JSON.stringify(view).includes(skill.content));
+});
 test('同 IP 同名设备分别建目录，续期和跨入口关联需要管理员明确指定',t=>{
  const {auth,pair,a,b,lab}=setup(t);
  assert.notEqual(a.account,b.account);
@@ -310,6 +378,8 @@ test('Neon 文生图、沿用上张和上传改图走原生工具，聊天可引
      return images.length?other:png;
    }
    async run(input,{call,delta}){
+     assert.match(input[0].text,/本会话历史数据/);
+     assert.ok(input[0].text.includes('中文测试'));
      const result=await call({tool:'native_image',arguments:{prompt:'改蓝色',use_previous:true}});
      if(!result.success)throw Error('工具调用失败');
      delta('已生成');
@@ -331,7 +401,8 @@ test('Neon 文生图、沿用上张和上传改图走原生工具，聊天可引
  next.submit(send({}),a,[{name:'照片.png',bytes:png},{name:'照片2.gif',bytes:other}]);await tick();
  next.submit(send({generate:false}),a);await tick();
  assert.deepEqual(calls.map(v=>v.images),[[],[png],[png,other],[other]]);
- assert.deepEqual(calls.map(v=>v.direct),[true,true,true,false]);
+ // Only a fresh generation bypasses the context-aware chat planner.
+ assert.deepEqual(calls.map(v=>v.direct),[true,false,false,false]);
  assert.ok(calls.every(v=>v.live));
  assert.deepEqual(next.view(id,a.account).messages.filter(m=>m.nativeImage).map(m=>m.referenceCount),[0,1,2,1]);
  const different=next.submit({...req,provider:'antigravity',requestId:uid()},a);await tick();
@@ -734,6 +805,66 @@ test('仅恢复本人历史中已成功写入的图片，拒绝越界路径及�
  assert.equal(bridge.image(id,v.messages[0].image.id,a.account).bytes.toString(),svg('green'));
  assert.equal(make().view(id,a.account).messages[0].image.id,v.messages[0].image.id);
 });
+const testPixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+const pictureCall=(prompt,use_previous=false)=>({tool:'native_image',arguments:{prompt,use_previous,reference_ids:[]}});
+test('Codex 生图首轮可按顺序交付多张，并发调用可引用本轮前图，重新打开可分别下载',async t=>{
+ const {bridge,req,a,b,make}=setup(t),id=bridge.submit({...req,generate:true,text:'生成两张独立的图'},a);
+ await tick();
+ const j=bridge.active.get(id),c=j.client,log=[];
+ assert.match(c.params.input.at(-1).text,/每张独立图片调用一次/);
+ bridge.renderCodexImage=async(job,prompt,refs)=>{
+   log.push([prompt,refs.map(r=>r.id)]);await tick();
+   return capture(job.dir,Buffer.concat([testPixel,Buffer.from(prompt)]));
+ };
+ c.emit('item/tool/call',pictureCall('first'),1);
+ c.emit('item/tool/call',pictureCall('second',true),2);
+ await j.imageQueue;await tick();
+ assert.deepEqual(c.sent.map(v=>v.result.success),[true,true]);
+ const [one,two]=c.sent.map(v=>JSON.parse(v.result.contentItems[0].text));
+ assert.deepEqual(log,[['first',[]],['second',[one.id]]]);
+ assert.equal(two.completedThisTurn,2);assert.notEqual(one.id,two.id);
+ c.emit('turn/completed',{turn:{status:'completed'}});
+ const next=make();assert.equal(next.view(id,a.account).status,'done');
+ for(const pic of [one,two]){
+   assert.equal(digest(next.image(id,pic.id,a.account).bytes).slice(0,32),pic.id);
+   assert.throws(()=>next.image(id,pic.id,b.account));
+ }
+});
+test('Codex 普通聊天第二张失败时保留首图、阻止排队和重复调用，下一轮可继续',async t=>{
+ const {bridge,req,a}=setup(t),id=bridge.submit(req,a);await tick();
+ const j=bridge.active.get(id),calls=[];
+ bridge.renderCodexImage=async(job,prompt)=>{
+   calls.push(prompt);if(prompt==='2')throw Error('上游失败');
+   return capture(job.dir,testPixel);
+ };
+ const result=await Promise.all(['1','2','3'].map(p=>bridge.tool(j,pictureCall(p))));
+ assert.deepEqual(result.map(r=>r.success),[true,false,false]);
+ assert.equal((await bridge.tool(j,pictureCall('2'))).success,false);
+ assert.deepEqual(calls,['1','2']);
+ j.client.emit('turn/completed',{turn:{status:'completed'}});
+ const view=bridge.view(id,a.account);
+ assert.equal(view.status,'failed');assert.match(view.problem,/已保留前 1 张.*第 2 张失败.*上游失败/);
+ assert.deepEqual(bridge.image(id,view.messages[1].image.id,a.account).bytes,testPixel);
+ bridge.submit({...req,id,requestId:uid()},a);await tick();
+ assert.equal((await bridge.tool(bridge.active.get(id),pictureCall('4'))).success,true);
+});
+test('Codex 每轮张数上限单独说明，停止后排队图片不再启动',async t=>{
+ const {bridge,req,a}=setup(t),id=bridge.submit(req,a);await tick();
+ const j=bridge.active.get(id);let calls=0;
+ bridge.renderCodexImage=async job=>{calls++;return capture(job.dir,testPixel)};
+ for(let i=0;i<codexImageLimit;i++)assert.equal((await bridge.tool(j,pictureCall(String(i)))).success,true);
+ const extra=await bridge.tool(j,pictureCall('extra'));
+ assert.equal(extra.success,false);assert.match(extra.contentItems[0].text,/星桥每轮最多/);
+ assert.equal(calls,codexImageLimit);
+ j.client.emit('turn/completed',{turn:{status:'completed'}});
+ bridge.submit({...req,id,requestId:uid()},a);await tick();
+ const next=bridge.active.get(id);
+ const gate=Promise.withResolvers();
+ bridge.renderCodexImage=async job=>{calls++;await gate.promise;return capture(job.dir,testPixel)};
+ const queue=['1','2'].map(p=>bridge.tool(next,pictureCall(p)));
+ await tick();bridge.stop(id,a.account);gate.resolve();await Promise.all(queue);
+ assert.equal(calls,codexImageLimit+1);assert.equal(bridge.view(id,a.account).status,'stopped');
+});
 test('Codex 原生图片支持内联结果和附件，异步读取完成前不关闭线程',async t=>{
  const {bridge,req,a}=setup(t),id=bridge.submit(req,a);await tick();
  const c=bridge.active.get(id).client;
@@ -825,6 +956,9 @@ test('真实断网环境中生成四种文档并按会话交付，失败时没�
  const last=j.s.messages.at(-1);
  assert.equal(last.status,'completed',j.client.sent.at(-1).result.contentItems[0].text);
  assert.equal(last.files.length,4);
+ const generated=await bridge.tool(j,{tool:'read_attachment',arguments:{id:last.files.find(f=>f.name.endsWith('.docx')).id,offset:0}});
+ assert.equal(generated.success,true);
+ assert.match(generated.contentItems[0].text,/星桥测试/);
  for(const f of last.files){
    assert.ok(f.size>1000);assert.notEqual(f.mime,'application/octet-stream');
    assert.equal(bridge.download(id,f.id,a.account).bytes.length,f.size);
@@ -850,8 +984,8 @@ test('附件限制以字节下发，混合上传超过 12 MiB 的 MP4 与普通�
  form.append('files',new File(['测试'],'说明.txt'));
  const r=new Response(form);
  const {files}=await unpack(r.body,r.headers.get('content-type'));
- assert.equal(uploadRules.video,128*1024*1024);
- assert(files[0].bytes.length>uploadRules.ordinary&&files[0].bytes.length<=uploadRules.video);
+ for(const key of ['video','audio','ordinary','ordinaryTotal','total'])assert.equal(uploadRules[key],1024**3);
+ assert(files[0].bytes.length>12*1024*1024&&files[0].bytes.length<=uploadRules.video);
  assert.deepEqual(storeFiles(auth.resolve(a.account),files).map(f=>f.kind),['video','text']);
 });
 test('视频限制独立生效，伪造的 MP4、无隔离的渲染、绕过视频检查的下载均被拒绝',async t=>{
@@ -925,6 +1059,13 @@ test('断网 MP4 抽帧、切点、圆弧双版本、成片回看与会话隔离
  assert.equal(s.status,'done');
  const restart=make();
  assert.deepEqual(restart.video(id,file.id,a.account).bytes,saved);
+ const videos=restart.contextView(id,a.account).assets.filter(x=>x.kind==='video');
+ assert.equal(videos.length,3);assert.equal(videos[0].media.duration,2);
+ restart.submit({id,text:'查看历史视频',requestId:uid()},a);await tick();
+ const later=restart.active.get(id);
+ const replay=await restart.tool(later,{tool:'inspect_video',arguments:{id:file.id,times:[0.5]}});
+ assert.equal(replay.contentItems[1].type,'inputImage');
+ restart.stop(id,a.account);
  const another=bridge.submit({...req,requestId:uid()},a);await tick();
  assert.throws(()=>bridge.video(another,file.id,a.account));
  await assert.rejects(inspectVideo(bridge.active.get(another),{id:ref.id,times:[]},()=>true));
@@ -975,7 +1116,7 @@ test('上传验证拒绝伪造的位图、二进制、越界文件名和超限�
    assert.throws(()=>storeFiles(dir,[f,{...f,...file}]));
  }
  assert.throws(()=>storeFiles(dir,Array(9).fill(f)));
- assert.throws(()=>storeFiles(dir,Array(3).fill({...f,bytes:Buffer.alloc(9*1024*1024,65)})));
+ assert.throws(()=>storeFiles(dir,Array(8).fill({...f,bytes:Buffer.alloc(128*1024*1024+1)})),/1 GiB/);
  assert.throws(()=>bridge.submit({...req,generate:'true'},a));
  await assert.rejects(unpack(Buffer.from('bad data'),'multipart/form-data; boundary=broken'));
  assert.deepEqual(fs.readdirSync(dir),[]);
@@ -1043,4 +1184,201 @@ test('离线容器仅测试本人文件副本，运行后文件不回写',{skip:
    assert.equal(result.exit,0);assert.equal(result.output,'mine');
    assert.equal(fs.readFileSync(path.join(da,'example.txt'),'utf8'),'mine');
  }
+});
+
+test('上下文新旧记录、事实、全文检索与素材只限本会话，SQLite 可重建',async t=>{
+ const {bridge,make,req,a,b,dir}=setup(t);
+ const file={name:'底稿.txt',bytes:Buffer.from('正文中的段落')};
+ const picture={name:'样品.gif',bytes:Buffer.from('GIF89aSampleOne')};
+ const id=bridge.submit({...req,text:'必须保留品牌名称星桥。'+'甲'.repeat(9000)+'查找我'+'乙'.repeat(1000)},a,[file,picture]);
+ await tick();
+ const first=bridge.active.get(id);
+ const [doc,img]=first.attachments;
+ const tell=(tool,args)=>bridge.tool(first,{tool,arguments:args});
+ assert.equal((await tell('describe_asset',{id:img.id,description:'红色丝带'})).success,true);
+ assert.equal((await tell('describe_asset',{id:doc.id,description:'假图片'})).success,false);
+ first.client.emit('item/completed',{item:{id:uid(),type:'agentMessage',text:'早期回复'}});
+ first.client.emit('turn/completed',{turn:{status:'completed'}});
+ for(let i=0;i<3;i++)first.s.messages.push({type:'user',text:'追加'.repeat(10500)});
+ bridge.commit(first.s);bridge.contextStore.close();
+ assert.ok(fs.existsSync(path.join(dir,'context','memory.sqlite')));
+ const next=make();
+ next.submit({id,requestId:uid(),text:'品牌名称？ @图1'},a);await tick();
+ const j=next.active.get(id),input=j.client.params.input;
+ assert.ok(j.s.context.earlier>0&&j.s.context.summaries>0&&j.s.context.persistent);
+ assert.match(input[0].text,/必须保留品牌名称星桥/);
+ assert.match(input[0].text,/红色丝带/);
+ assert.match(input[0].text,/正文中的段落/);
+ assert.ok(!input[0].text.includes('查找我'));
+ assert.ok(input.some(p=>p.type==='image'&&p.url.endsWith(picture.bytes.toString('base64'))));
+ const call=(tool,args)=>next.tool(j,{tool,arguments:args});
+ const result=async(tool,args)=>JSON.parse((await call(tool,args)).contentItems[0].text);
+ const hits=await result('search_history',{query:'查找我',offset:0});
+ assert.equal(hits.total,1);assert.equal(hits.results[0].n,1);
+ assert.match((await result('read_history',{number:1,offset:hits.results[0].offset})).text,/查找我/);
+ assert.equal((await result('list_images',{offset:0})).results[0].picture,1);
+ assert.equal((await result('search_images',{query:'丝带',offset:0})).results[0].id,img.id);
+ assert.equal((await result('list_assets',{kind:'document',query:'底稿',offset:0})).results[0].id,doc.id);
+ assert.equal((await result('read_attachment',{id:doc.id,offset:0})).content,'正文中的段落');
+ assert.equal((await call('view_image',{id:img.id})).contentItems[1].imageUrl,'data:image/gif;base64,'+picture.bytes.toString('base64'));
+ assert.equal((await call('view_image',{id:'../../local.json'})).success,false);
+ assert.equal((await call('read_history',{number:0,offset:-1})).success,false);
+ assert.throws(()=>next.contextView(id,b.account));
+ assert.equal(next.contextView(id,a.account).assets.length,2);
+ assert.equal(next.view(id,a.account).abstracts,undefined);
+ assert.equal(next.view(id,a.account).descriptions,undefined);
+ j.client.emit('turn/completed',{turn:{status:'completed'}});
+ for(const device of [b,a]){
+   const other=next.submit({...req,requestId:uid()},device);await tick();
+   const job=next.active.get(other);
+   const privateRead=(tool,args)=>next.tool(job,{tool,arguments:args});
+   assert.equal((await privateRead('view_image',{id:img.id})).success,false);
+   assert.equal((await privateRead('read_attachment',{id:doc.id,offset:0})).success,false);
+   assert.equal(JSON.parse((await privateRead('search_history',{query:'查找我',offset:0})).contentItems[0].text).total,0);
+   assert.equal((await privateRead('native_image',{prompt:'跨会话',reference_ids:[img.id]})).success,false);
+   next.stop(other,device.account);
+ }
+ next.contextStore.close();
+ const fallback=make();
+ fallback.contextStore.open=()=>{throw Error('unavailable')};
+ const local=fallback.contextView(id,a.account);
+ assert.equal(local.persistent,false);assert.equal(local.assets[1].description,'红色丝带');
+ assert.equal(local.summary[0].n,1);
+});
+test('续聊生图使用所选多张原图，参考关系、画面描述和版本可重查',async t=>{
+ const {a,req,bridge}=setup(t);
+ const pictures=['甲','乙','丙'].map(name=>({name:name+'.gif',bytes:Buffer.from('GIF89a'+name)}));
+ const calls=[];
+ let ids;
+ bridge.antigravity={Client:class{
+   async open(){return 'gemini-4-neon-medium'}
+   async run(input,{call,delta}){
+     if(!ids){delta('记住了');return}
+     assert.match(input[0].text,/星桥人物设定/);
+     assert.equal((await call({tool:'workspace_write',arguments:{path:'unexpected',content:'no'}})).success,false);
+     const res=await call({tool:'native_image',arguments:{prompt:'保留蓝色发型与西装',reference_ids:[ids[0],ids[2]],use_previous:false}});
+     assert.ok(res.success);
+   }
+   async generate(prompt,refs){calls.push({prompt,refs});return Buffer.from('GIF89aresult')}
+   close(){}
+ }};
+ const id=bridge.submit({...req,provider:'antigravity',text:'星桥人物设定'},a,pictures);await tick();
+ ids=bridge.view(id,a.account).messages[0].attachments.map(f=>f.id);
+ bridge.submit({id,requestId:uid(),generate:true,text:'@图2 和另外两张融合'},a);await tick();
+ assert.equal(bridge.view(id,a.account).status,'done');
+ assert.deepEqual(calls[0].refs,[pictures[1].bytes,pictures[0].bytes,pictures[2].bytes]);
+ const output=bridge.contextView(id,a.account).assets.at(-1);
+ assert.equal(output.picture,4);assert.equal(output.brief,'保留蓝色发型与西装');
+ assert.deepEqual(output.references,[ids[1],ids[0],ids[2]]);
+ bridge.submit({id,requestId:uid(),text:'引用 @图99'},a);await tick();
+ assert.equal(bridge.view(id,a.account).status,'failed');assert.equal(calls.length,1);
+});
+test('生成的文本文档可按版本分段读取，跨会话禁止读取',async t=>{
+ const {bridge,req,a}=setup(t);
+ const id=bridge.submit(req,a);await tick();
+ const j=bridge.active.get(id);
+ const files=captureResults(j.dir,[['稿件.md',Buffer.from('星'.repeat(32000)+'尾页').toString('base64')]]);
+ j.s.messages.push({type:'export',status:'completed',files});
+ j.client.emit('turn/completed',{turn:{status:'completed'}});
+ const read=job=>bridge.tool(job,{tool:'read_attachment',arguments:{id:files[0].id,offset:32000}});
+ bridge.submit({id,requestId:uid(),text:'查尾页'},a);await tick();
+ assert.equal(JSON.parse((await read(bridge.active.get(id))).contentItems[0].text).content,'尾页');
+ const other=bridge.submit({...req,requestId:uid()},a);await tick();
+ assert.equal((await read(bridge.active.get(other))).success,false);
+});
+test('Muse 只向原侧聊提供本轮明确指定的历史图片，不回放文字',async t=>{
+ const {a,bridge,req}=setup(t),calls=[];
+ bridge.muse={async run(j){calls.push(j);j.onSending();j.onBound({thread:j.previous?.thread||uid(),anchor:uid()});return '收到'}};
+ const pic={name:'旧图.gif',bytes:Buffer.from('GIF89ahistory')};
+ const id=bridge.submit({...req,provider:'muse'},a,[pic]);await tick();
+ bridge.submit({id,requestId:uid(),text:'比较 @图1'},a);await tick();
+ assert.equal(calls[1].text,'比较 @图1');assert.deepEqual(calls[1].images,[pic.bytes]);
+ assert.equal(bridge.view(id,a.account).context.native,true);
+});
+
+test('任务中心按账号排队，取消后不启动，权限持久化',async t=>{
+ const {bridge,a,b,req,make}=setup(t);
+ bridge.configure(a.account,1,['muse']);
+ assert.equal(make().limit(a.account).max,1);
+ const first=bridge.submit(req,a);
+ const send=()=>bridge.submit({...req,queue:true,requestId:uid()},a);
+ const next=send(),last=send();
+ assert.equal(bridge.view(next,a.account).status,'waiting');
+ assert.throws(()=>bridge.stop(last,b.account));
+ bridge.stop(last,a.account);assert.equal(bridge.queue.size,1);
+ await tick();bridge.stop(first,a.account);await tick();
+ assert.ok(bridge.active.has(next));assert.equal(bridge.queue.size,0);
+ bridge.configure(a.account,1,['codex']);
+ assert.throws(send,/关闭/);
+ bridge.stop(next,a.account);
+});
+test('排队设备撤销后不执行，工作流只在成功后推进',async t=>{
+ const {bridge,a,b,req,auth}=setup(t);
+ bridge.configure(a.account,1,[]);
+ const id=bridge.submit({...req,steps:['二','三']},a);
+ const second=bridge.submit({...req,queue:true,requestId:uid()},a);
+ await tick();bridge.stop(second,a.account);
+ bridge.active.get(id).client.emit('turn/completed',{turn:{status:'completed'}});await tick();
+ assert.equal(bridge.view(id,a.account).messages.at(-1).text,'二');
+ assert.equal(bridge.search(b.account,'二').length,0);
+ assert.equal(bridge.search(a.account,'二').length,1);
+ const pending=bridge.submit({...req,queue:true,requestId:uid()},a);
+ auth.revoke(a.id);bridge.expire();await tick();
+ assert.equal(bridge.queue.size,0);assert.ok(!bridge.active.has(pending));
+ assert.equal(bridge.view(id,a.account).messages.filter(x=>x.type==='user').length,2);
+});
+test('作品库和原件按账号隔离',async t=>{
+ const {bridge,a,b,req}=setup(t);
+ const id=bridge.submit(req,a,[{name:'example.txt',bytes:Buffer.from('sample')}]);
+ const [f]=bridge.library(a.account);
+ assert.equal(bridge.upload(id,f.id,a.account).bytes.toString(),'sample');
+ assert.throws(()=>bridge.upload(id,f.id,b.account));
+ assert.deepEqual(bridge.library(b.account),[]);
+ await tick();bridge.stop(id,a.account);
+});
+
+
+import {workspace,bundle} from '../workspace.mjs';
+test('项目元数据与 ZIP 原件按账号隔离，不修改历史消息',async t=>{
+ const {bridge,a,b,req}=setup(t);
+ const id=bridge.submit(req,a,[{name:'测试.txt',bytes:Buffer.from('sample')}]);
+ const [f]=bridge.library(a.account);
+ const p=workspace(bridge,a.account,{action:'project',title:'A',note:'note'}).projects[0];
+ workspace(bridge,a.account,{action:'move',project:p.id,id});
+ assert.throws(()=>workspace(bridge,b.account,{action:'move',project:p.id,id}));
+ assert.equal(workspace(bridge,b.account).projects.length,0);
+ assert.throws(()=>bundle(bridge,b.account,[f.id]));
+ const zip=bundle(bridge,a.account,[f.id]);
+ assert.equal(zip.readUInt32LE(),0x04034b50);
+ assert.ok(zip.includes(Buffer.from('sample')));
+ assert.equal(zip.readUInt32LE(zip.length-22),0x06054b50);
+ assert.equal(workspace(bridge,a.account,{action:'remove',id:p.id}).sessions[id].project,undefined);
+ await tick();bridge.stop(id,a.account);
+});
+
+test('媒体工作流只推进一次，失败不重发、不继续视频',async t=>{
+ const {bridge,a,req}=setup(t);
+ const payload={...req,steps:['【生图】蓝色纸船','【视频】制作短片']};
+ assert.throws(()=>bridge.submit({...req,steps:['【视频】']},a));
+ const id=bridge.submit(payload,a);await tick();
+ bridge.active.get(id).client.emit('turn/completed',{turn:{status:'completed'}});await tick();
+ assert.equal(bridge.submit(payload,a),id);
+ const s=bridge.view(id,a.account);
+ assert.equal(s.messages.at(-1).text,'蓝色纸船');
+ assert.equal(s.messages.at(-1).generate,true);
+ bridge.active.get(id).client.emit('turn/completed',{turn:{status:'failed'}});await tick();
+ assert.equal(bridge.view(id,a.account).status,'failed');
+ assert.equal(bridge.active.size,0);
+ assert.equal(bridge.view(id,a.account).messages.filter(m=>m.type==='user').length,2);
+});
+test('等待中的工作在重启后标记中断，不重新调用',async t=>{
+ const {bridge,a,req,make}=setup(t);
+ bridge.configure(a.account,1,[]);
+ const first=bridge.submit(req,a);
+ const id=bridge.submit({...req,requestId:uid(),queue:true},a);
+ const reopened=make();
+ assert.equal(reopened.active.size,0);assert.equal(reopened.queue.size,0);
+ assert.equal(reopened.view(id,a.account).status,'failed');
+ assert.match(reopened.view(id,a.account).problem,/没有自动重试/);
+ bridge.stop(id,a.account);await tick();bridge.stop(first,a.account);
 });

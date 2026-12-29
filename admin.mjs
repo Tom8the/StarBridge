@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {root,runtime,uid,now,digest,validId,mask} from './env.mjs';
-import {uploadedBytes} from './uploads.mjs';
+import {pipeline} from 'node:stream/promises';
+import {uploadSource} from './uploads.mjs';
 import {requireDirectory} from './spaces.mjs';
 
 export const adminPort=13446;
@@ -25,7 +26,7 @@ export async function createAdminLaunch(base=runtime,url=adminUrl){
   return url+'#launch='+ticket;
 }
 function check(ok,status=403){if(!ok)throw Object.assign(Error('Denied'),{status})}
-const active=s=>['starting','running','stopping'].includes(s.status);
+const active=s=>['waiting','starting','running','stopping'].includes(s.status);
 const filesOf=m=>(m.files?.length??0)+(m.image?1:0);
 const metadata=f=>({id:f.id,name:f.name,mime:f.mime,size:f.size});
 function detail(s){
@@ -50,6 +51,9 @@ function catalogue(bridge,auth,connected,query){
     const a=owners.get(s.owner);if(!a)continue;
     const images=s.messages.filter(m=>m.image).length;
     const files=s.messages.reduce((n,m)=>n+filesOf(m),0);
+    a.runs=(a.runs||0)+(s.requests?.length||0);
+    a.failed=(a.failed||0)+Number(s.status==='failed');
+    a.bytes=(a.bytes||0)+s.messages.reduce((total,m)=>total+(m.image?.size||0)+[...m.files??[],...m.attachments??[]].reduce((n,f)=>n+(f.size||0),0),0);
     a.count++;a.active+=Number(active(s));a.updated=Math.max(a.updated,s.updated);
     a.images+=images;a.files+=files;
     if(query&&![s.title,a.name].some(v=>v.toLowerCase().includes(query))&&!s.messages.some(m=>
@@ -146,6 +150,12 @@ export function createAdmin({bridge,auth,connected=()=>new Set(),base=runtime}){
         audit(admin,'image-engine',null,null,{engine:body.engine});
         return json({providers:bridge.providers()});
       }
+      if(!get&&url==='/limits'){
+        check(auth.accounts().some(a=>a.id===body?.owner),400);
+        bridge.configure(body.owner,body.max,body.disabled);
+        audit(admin,'limits',null,null,{owner:body.owner,max:body.max,disabled:body.disabled});
+        return json({ok:true});
+      }
       if(!get&&url==='/providers'){
         check(body&&Object.keys(body).length===2&&Object.hasOwn(body,'id')&&typeof body.enabled==='boolean',400);
         bridge.setProvider(body.id,body.enabled);
@@ -160,6 +170,8 @@ export function createAdmin({bridge,auth,connected=()=>new Set(),base=runtime}){
         result.pairings=auth.list('pending').map(d=>({
           request:requestRef(d),name:d.name,ip:d.ip,kind:d.kind,created:d.created,expires:d.expires
         }));
+        for(const a of result.accounts)a.limit=bridge.limit(a.id);
+        result.health=bridge.health;
         result.providers=bridge.providers();
         result.imageUsage=bridge.imageUsage();
         const tag=digest(JSON.stringify(result));
@@ -181,7 +193,7 @@ export function createAdmin({bridge,auth,connected=()=>new Set(),base=runtime}){
       let data,meta;
       if(kind==='uploads'){
         meta=session.messages.flatMap(m=>m.attachments??[]).find(f=>!f.image&&f.id===fileId);
-        check(meta,404);data=uploadedBytes(workspace,meta);check(data.length===meta.size,404);
+        check(meta,404);data=uploadSource(workspace,meta);check(data.length===meta.size,404);
       }else{
         const result=kind==='files'?bridge.download(id,fileId,session.owner):bridge.image(id,fileId,session.owner);
         meta=result.file??result.image;data=result.bytes;
@@ -190,7 +202,9 @@ export function createAdmin({bridge,auth,connected=()=>new Set(),base=runtime}){
       const name=encodeURIComponent(meta.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
       res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
       res.setHeader('Content-Disposition',(download?'attachment':'inline')+"; filename*=UTF-8''"+name);
-      res.writeHead(200,{'Content-Type':meta.mime||'application/octet-stream','Content-Length':data.length});res.end(data);
+      res.writeHead(200,{'Content-Type':meta.mime||'application/octet-stream','Content-Length':data.length});
+      if(data.stream)return await pipeline(data.stream(),res);
+      res.end(data);
     }catch(e){if(!res.headersSent)json({error:'请求未完成'},e.status||500);else res.end()}
   });
   const timer=setInterval(()=>{try{purge()}catch{}},60000);timer.unref();

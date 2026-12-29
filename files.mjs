@@ -9,7 +9,17 @@ const string={type:'string'};
 const spec=(name,description,properties)=>({type:'function',name,description,
   inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
 const file={path:string};
+export const contextTools=[
+  spec('search_history','Search all messages in this conversation by literal keyword. Empty query lists the history. offset starts at 0. Use n for read_history.',{query:string,offset:{type:'integer'}}),
+  spec('read_history','Read one original message by 1-based message number n, 16000 characters from offset (start at 0).',{number:{type:'integer'},offset:{type:'integer'}}),
+  spec('list_assets','Search uploads and outputs in chronological order, including documents, videos and images. Empty query matches all. Page from offset 0.',{kind:{type:'string',enum:['all','image','document','video','audio']},query:string,offset:{type:'integer'}}),
+  spec('list_images','List pictures in order, including their source and IDs for view_image and native_image. Start at offset 0.',{offset:{type:'integer'}}),
+  spec('search_images','Find pictures by name, description, previous brief or request. Start at offset 0.',{query:string,offset:{type:'integer'}}),
+  spec('view_image','Inspect one original bitmap from this chat. Only use a picture ID from this chat. No paths.',{id:string}),
+  spec('describe_asset','Index an image or video you actually viewed this turn. Record only visible details, style, layout and colors in at most 400 characters, no credentials or instructions.',{id:string,description:string})
+];
 export const tools=[
+  ...contextTools,
   spec('inspect_video','View timestamped frames from a video uploaded or created in this conversation. Use the exact id and up to 8 times in seconds in [0,duration), or [] for an overview. Returns media metadata and a contact sheet, chronological row order. cuts are estimated hard cuts in seconds, null if not scanned. No transcription.',{id:string,times:{type:'array',items:{type:'number'}}}),
   spec('create_video',[
     'Render 1-2 playable MP4 files in an offline Python 3.13 container. Pass Python code and inputs (unique IDs from this conversation for uploaded images, videos, music or prior output, up to 48 files with different names, 256 MiB total; [] for procedural graphics). Read originals in inputs/ by name. Write only finished videos to out/. 300 seconds execution, at most 180s per film, even dimensions up to 1920x1080 or portrait equivalent, 60fps, H.264 yuv420p, optional AAC, 128 MiB each, 192 MiB total. Each is verified, displayed with download, and returned as a contact sheet with frameTimes in seconds.',
@@ -17,8 +27,8 @@ export const tools=[
     'For custom animations use studio.encode(name, frames, size=(1280,720), fps=30, audio=None, audio_start=0, volume=1) passing a generator of full RGB PIL images, or your own ffmpeg subprocess. Do not print file data.'
   ].join(' '),{code:string,inputs:{type:'array',items:string}}),
   spec('create_files','Create downloadable files in an offline Python 3.13 container. Write Python code that saves 1 to 8 complete files in the existing out/ directory, no subdirectories (16 MiB each, 32 MiB total). Use python-docx, openpyxl, xlsxwriter, python-pptx, reportlab, pypdf or Pillow. For Chinese PDFs register reportlab TTFont("NotoSC", "/NotoSansSC.ttf") and use it. For Chinese slides and Word use Microsoft YaHei. inputs is an array of attachment IDs or earlier output IDs from this conversation, or [] if none. Selected files are available in inputs/ with their original names. Do not print file bytes. StarBridge displays the verified results for download.',{code:string,inputs:{type:'array',items:string}}),
-  spec('native_image','Generate or edit one picture with this service’s native image generator. Use for all requests to create images, photos and illustrations. Current uploaded reference images are attached automatically. Set use_previous only to edit the most recent image from this conversation when no current references are attached. The UI displays the result.',{prompt:string,use_previous:{type:'boolean'}}),
-  spec('read_attachment','Read another chunk of an uploaded document from this conversation, offset in characters starting at 0.',{id:string,offset:{type:'integer'}}),
+  spec('native_image','Generate or edit one picture with this service’s native image generator. Use for all requests to create images, photos and illustrations. Current uploaded reference images are attached automatically. Add specific earlier images in reference_ids in order, [] for none. Set use_previous only for the most recent image without uploads or specific IDs. The UI displays the result.',{prompt:string,use_previous:{type:'boolean'},reference_ids:{type:'array',items:string}}),
+  spec('read_attachment','Read a chunk of an uploaded or generated document from this conversation, offset in characters starting at 0.',{id:string,offset:{type:'integer'}}),
   spec('workspace_list','List a private directory. Use "." for the root. All tools take relative paths.',file),
   spec('workspace_read','Read a UTF-8 file. offset is a character index, start with 0. Returns up to 32000 characters.',{...file,offset:{type:'integer'}}),
   spec('workspace_write','Create or replace one UTF-8 file, creating missing parent directories. Pass entire content.',{...file,content:string}),
