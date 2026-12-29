@@ -65,7 +65,13 @@ New-Item -ItemType Directory -Path $deliver -Force | Out-Null
 if ((Get-Item -LiteralPath $deliver -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
   throw 'Invalid outputs directory'
 }
-Copy-Item -LiteralPath (Join-Path $out 'StarBridgeClient.zip') -Destination $deliver -Force
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$exe = Join-Path $out 'StarBridgeClient.exe'
+$icon = Join-Path $root 'client\StarBridge.ico'
+$bundle = (Get-FileHash -LiteralPath $archive).Hash
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$archive,$bundle" "/win32icon:$icon" "/out:$exe" (Join-Path $root 'client\DesktopClient.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Client EXE compilation failed' }
+Copy-Item -LiteralPath $archive,$exe -Destination $deliver -Force
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $deliver '星桥-使用和维护说明.md') -Force
 & $node (Join-Path $root 'scripts/publish-client.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Client update publication failed' }

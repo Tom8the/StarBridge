@@ -37,7 +37,7 @@ if (-not (Test-Path -LiteralPath .\local.json)) {
 ```
 
 3. 打开 [服务器本机入口](http://127.0.0.1:13444/)，按[开始使用](#开始使用)申请配对。用「管理星桥.cmd」审批后，先发一条普通对话验证连接。
-4. 按需配置其他模型和 [Docker 文档、视频环境](#维护)。向其他电脑分发前，运行 `& .\scripts\package.ps1`。脚本校验 Node.js v24.15.0 Windows x64 运行时及许可文件，生成 `outputs\StarBridgeClient.zip`。该包绑定本次部署的服务器地址和证书，仅分发给预期用户。
+4. 按需配置其他模型和 [Docker 文档、视频环境](#维护)。向其他电脑分发前，运行 `& .\scripts\package.ps1`。脚本校验 Node.js v24.15.0 Windows x64 运行时及许可文件，生成 `outputs\StarBridgeClient.exe` 和 `outputs\StarBridgeClient.zip`。该包绑定本次部署的服务器地址和证书，仅分发给预期用户。
 
 已有部署更新前先[备份](#管理与离线备份)，等活动任务结束后停止服务，更新源码，运行 `npm.cmd ci --ignore-scripts` 并重新启动。此次聊天排版由服务器下发，已有客户端刷新页面即可生效。
 
@@ -87,7 +87,7 @@ Windows 免安装版重复双击「打开星桥.cmd」或「托盘启动.cmd」�
 ## 开始使用
 
 1. 服务器上双击「启动星桥.cmd」。本机打开 [本机入口](http://127.0.0.1:13444/)。局域网内已信任站点证书的浏览器可直接打开 `https://<服务器局域网 IPv4>:13443/`。
-2. 其他电脑推荐使用 `outputs\StarBridgeClient.zip`。Windows x64 免安装客户端 v1.0.4 已内置运行环境。完整解压后双击「打开星桥.cmd」，无需另装 Node.js 或 npm。保留窗口，打开 [客户端网页](http://127.0.0.1:13445/)。客户端验证随包提供的服务器证书，通过 HTTPS 转发。
+2. Windows x64 电脑只需将 `outputs\StarBridgeClient.exe` 复制到桌面，双击即可打开 [客户端网页](http://127.0.0.1:13445/)。右键系统托盘里的星桥图标可退出。需要配置 MCP 时，完整解压 `outputs\StarBridgeClient.zip` 使用。两种方式都内置 Node.js，并验证随包提供的服务器证书。
 3. 在网页填写设备名称并申请配对。服务器上打开「管理星桥.cmd」第 1 项，或在第 4 项进入本机后台「设备申请」。核对设备名、来源 IP、类型和时间，选择通过或拒绝，无需输入验证码。申请 5 分钟内有效，授权保留 30 天。设备名由申请人填写，同名或共用 IP 时请核实来源。
 4. 在后台点「通过」会创建独立账号和空目录。同一免安装客户端的网页和 MCP 只需通过一次。换设备或续期时，使用第 1 项选择「关联已有账号」，核实是同一人后选择原账号并点「确认关联并通过」。关联后可读写该账号全部文件、查看历史并操作该账号的任务。设备名或 IP 相同不会自动关联。
 5. 在默认的 Codex 会话试着说“在我的目录创建 hello.txt，写入你好星桥并回读”。接着说“给刚才的文件再加一行今天的日期”。新建 Codex 或 Neon 会话同样能访问本人已保存的文件。
@@ -297,7 +297,7 @@ codex mcp add starbridge -- "D:\StarBridgeClient\bin\node.exe" "D:\StarBridgeCli
 
 客户端模块有变动时，递增 client/version.txt 后运行 scripts/package.ps1。脚本将免安装包和供 HTTPS 服务读取的 client-manifest.json、client-package.json 写入 outputs。相同版本不会重复安装，发布新客户端无需重启已支持更新的服务器。自动更新覆盖代理、MCP、会话、连接与技能模块。更换内置 Node、启动器、证书或服务器地址仍需重新分发完整包。
 
-打包脚本固定校验 Windows x64 Node.js 24.15.0 和对应 LICENSE 的 SHA-256。构建机优先使用 Program Files 中匹配的 Node，版本不同时把官方同版可执行文件放在 `work\node-v24.15.0-win-x64.exe`。首次打包时获取同版许可并缓存到 `work\node-v24.15.0-LICENSE.txt`。只分发 `outputs\StarBridgeClient.zip`，无需用户执行打包脚本。
+打包脚本固定校验 Windows x64 Node.js 24.15.0 和对应 LICENSE 的 SHA-256。构建机优先使用 Program Files 中匹配的 Node，版本不同时把官方同版可执行文件放在 `work\node-v24.15.0-win-x64.exe`。首次打包时获取同版许可并缓存到 `work\node-v24.15.0-LICENSE.txt`。EXE 使用 Windows 自带的 .NET Framework 4.x 编译器构建。日常使用只需分发 `outputs\StarBridgeClient.exe`，配置 MCP 时分发 ZIP，无需用户执行打包脚本。
 
 项目交付目录固定为 `outputs`。运行 scripts\package.ps1 时会将客户端压缩包和本说明同步到该目录，dist 仍用于组装和测试客户端。账号工作区和历史附件随 workspaces 一起备份。
 
